@@ -1,0 +1,1 @@
+- [Daily detail identifiers](daily-detail-identifiers.md) — treat Duke detailOids as ephemeral and never persist them client-side.

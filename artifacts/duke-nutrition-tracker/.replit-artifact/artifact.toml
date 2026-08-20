@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Duke Nutrition Tracker"
+description = "A phone-first PWA for Duke students to browse dining hall menus, customize nutrition, log meals, upload receipts, and track daily macros using the live Duke nutrition API."
+version = "1.0.0"
+id = "artifacts/duke-nutrition-tracker"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 22160
+
+[services.development]
+run = "pnpm --filter @workspace/duke-nutrition-tracker run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/duke-nutrition-tracker", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/duke-nutrition-tracker/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22160"
+BASE_PATH = "/"

@@ -1,0 +1,12 @@
+{
+  "name": "Blue Plate — Duke dining journal",
+  "short_name": "Blue Plate",
+  "description": "A personal Duke dining and nutrition journal.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fa",
+  "theme_color": "#00539B",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
