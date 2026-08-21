@@ -5,8 +5,9 @@ import {
   Flame, Home as HomeIcon, Minus, Plus, RefreshCw, Search, Trash2, Utensils,
 } from 'lucide-react';
 import {
-  computeMeal, deleteLogEntry, getLog, getMenuDishes, getMenuItems, getMenus,
-  getNutrition, getUnits, logMeal, lookupFood, type DayLog,
+  computeMeal, deleteLogEntry, getDirectItems, getLog, getMenuDishes,
+  getMenuItems, getMenus, getNutrition, getUnitDishes, getUnits, logMeal,
+  lookupFood, type DayLog,
   type FoodItem, type LogEntry, type MealComponent, type MealTotals, type Unit,
 } from '@/lib/api';
 
@@ -175,8 +176,18 @@ function Build() {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   useEffect(() => { getUnits().then((list) => { setUnits(list); if (list[0]) setUnitId(String(list[0].id)); }).catch(() => setError('Dining halls are taking a moment to answer.')).finally(() => setLoading(false)); }, []);
-  useEffect(() => { if (!unitId) return; setItems([]); setMenus([]); getMenus(unitId).then((list) => { setMenus(list); if (list[0]) setMenuOid(list[0].menuOid); }).catch(() => setError('Menus are not available right now.')); }, [unitId]);
-  useEffect(() => { if (!menuOid || !unitId) return; setItemsLoading(true); Promise.all([getMenuItems(menuOid, unitId), getMenuDishes(menuOid, unitId)]).then(([menuItems, dishes]) => { const map = new Map([...menuItems, ...dishes].map((item) => [item.detailOid, item])); setItems([...map.values()]); }).catch(() => setError('We could not load this menu.')).finally(() => setItemsLoading(false)); }, [menuOid, unitId]);
+  useEffect(() => { if (!unitId) return; setItems([]); setMenus([]); setMenuOid(''); getMenus(unitId).then((list) => { setMenus(list); if (list[0]) setMenuOid(list[0].menuOid); }).catch(() => setError('Menus are not available right now.')); }, [unitId]);
+  useEffect(() => {
+    if (!menuOid || !unitId) return;
+    const selectedMenu = menus.find((menu) => menu.menuOid === menuOid);
+    setItemsLoading(true);
+    const itemRequest = selectedMenu?.direct ? getDirectItems(unitId) : getMenuItems(menuOid, unitId);
+    const dishRequest = selectedMenu?.direct ? getUnitDishes(unitId) : getMenuDishes(menuOid, unitId);
+    Promise.all([itemRequest, dishRequest]).then(([menuItems, dishes]) => {
+      const map = new Map([...menuItems, ...dishes].map((item) => [item.detailOid, item]));
+      setItems([...map.values()]);
+    }).catch(() => setError('We could not load this menu.')).finally(() => setItemsLoading(false));
+  }, [menuOid, unitId, menus]);
   useEffect(() => { if (!components.length) { setTotals(blankTotals); return; } computeMeal(components).then(setTotals).catch(() => setTotals(components.reduce((sum, item) => { const n = item.nutrition ?? blankTotals; return { calories: sum.calories + totalNumber(n.calories) * item.quantity, proteinG: sum.proteinG + totalNumber(n.proteinG) * item.quantity, totalFatG: sum.totalFatG + totalNumber(n.totalFatG) * item.quantity, totalCarbG: sum.totalCarbG + totalNumber(n.totalCarbG) * item.quantity }; }, blankTotals))); }, [components]);
   const visibleItems = useMemo(() => items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [items, query]);
   const add = async (item: FoodItem) => {

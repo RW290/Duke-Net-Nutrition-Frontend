@@ -1,1 +1,2 @@
 - [Daily detail identifiers](daily-detail-identifiers.md) — treat Duke detailOids as ephemeral and never persist them client-side.
+- [Duke menu envelopes](duke-menu-envelopes.md) — some halls return directItems with no periods; refresh menu and dish data per hall.

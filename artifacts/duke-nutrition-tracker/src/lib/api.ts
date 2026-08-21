@@ -81,9 +81,17 @@ export async function getUnits(): Promise<Unit[]> {
 }
 
 export async function getMenus(unitId: string | number): Promise<any[]> {
-  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/menus`);
+  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/menus?refresh=true`);
   const periods = asArray(payload?.periods ?? payload);
-  return periods.map((period: any) => ({ ...period, menuOid: String(period.menuOid ?? period.menu_oid ?? period.oid ?? period.id ?? ''), name: period.name ?? period.menuName ?? period.label ?? 'Today’s menu' }));
+  if (periods.length) {
+    return periods.map((period: any) => ({ ...period, menuOid: String(period.menuOid ?? period.menu_oid ?? period.oid ?? period.id ?? ''), name: period.name ?? period.menuName ?? period.label ?? 'Today’s menu' }));
+  }
+  return [{ menuOid: `direct-${unitId}`, name: 'Current menu', direct: true }];
+}
+
+export async function getDirectItems(unitId: string | number): Promise<FoodItem[]> {
+  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/menus?refresh=true`);
+  return flattenItems(payload?.directItems ?? payload, undefined, unitId);
 }
 
 function flattenItems(payload: any, menuOid?: string, unitId?: string | number): FoodItem[] {
@@ -107,15 +115,15 @@ function flattenItems(payload: any, menuOid?: string, unitId?: string | number):
 }
 
 export async function getMenuItems(menuOid: string, unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/menus/${encodeURIComponent(menuOid)}/items`);
+  const payload: any = await request(`/menus/${encodeURIComponent(menuOid)}/items?refresh=true`);
   return flattenItems(payload, menuOid, unitId);
 }
 export async function getMenuDishes(menuOid: string, unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/menus/${encodeURIComponent(menuOid)}/dishes`);
+  const payload: any = await request(`/menus/${encodeURIComponent(menuOid)}/dishes?refresh=true`);
   return flattenItems(payload, menuOid, unitId);
 }
 export async function getUnitDishes(unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/dishes`);
+  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/dishes?refresh=true`);
   return flattenItems(payload, undefined, unitId);
 }
 export async function getNutrition(detailOid: string): Promise<Nutrition> {
