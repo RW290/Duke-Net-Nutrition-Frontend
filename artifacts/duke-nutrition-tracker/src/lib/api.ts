@@ -45,7 +45,7 @@ const num = (value: unknown, fallback = 0) => {
   return Number.isFinite(result) ? result : fallback;
 };
 const normalizeNutrition = (value: any): Nutrition => {
-  const source = value?.nutrition ?? value?.nutrients ?? value?.totals ?? value?.total ?? value?.dayTotal ?? value?.data ?? value ?? {};
+  const source = value?.nutrition ?? value?.nutrients ?? value?.totalNutrition ?? value?.totals ?? value?.total ?? value?.dayTotal ?? value?.data ?? value ?? {};
   return {
     ...source,
     calories: num(source.calories ?? source.cal ?? source.energy),
@@ -138,7 +138,11 @@ export async function computeMeal(components: MealComponent[]): Promise<MealTota
   return normalizeNutrition(payload) as MealTotals;
 }
 export async function logMeal(components: MealComponent[], label?: string, timestamp?: string): Promise<any> {
-  return request('/log', { method: 'POST', body: JSON.stringify({ components, label, timestamp }) });
+  const persistedComponents = components.map((component) => ({
+    ...component,
+    manualName: component.manualName ?? component.name,
+  }));
+  return request('/log', { method: 'POST', body: JSON.stringify({ components: persistedComponents, label, timestamp }) });
 }
 export async function getLog(date: string): Promise<DayLog> {
   const payload: any = await request(`/log?date=${encodeURIComponent(date)}`);
@@ -149,7 +153,10 @@ export async function getLog(date: string): Promise<DayLog> {
     entries: entries.map((entry: any) => ({
       ...entry,
       id: entry.id ?? entry.entryId ?? entry.entry_id,
-      components: asArray(entry.components ?? entry.items),
+      components: asArray(entry.components ?? entry.items).map((component: any) => ({
+        ...component,
+        name: component.name ?? component.itemName ?? component.manualName ?? component.detailOid ?? 'Unnamed item',
+      })),
       total: normalizeNutrition(entry.total ?? entry.totals ?? entry.nutrition ?? entry),
     })),
     dayTotal,

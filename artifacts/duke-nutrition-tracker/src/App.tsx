@@ -146,8 +146,9 @@ function Home() {
         <div className="mb-3 flex items-center justify-between"><h2 className="font-display text-xl font-bold tracking-[-.03em]">Logged meals</h2><span className="rounded-full bg-secondary px-3 py-1 text-xs font-bold text-primary">{log?.entries.length ?? 0} {log?.entries.length === 1 ? 'entry' : 'entries'}</span></div>
         {log?.entries.length ? <div className="space-y-3">{log.entries.map((entry, index) => {
           const total = entry.total ?? (entry as any).dayTotal ?? blankTotals;
-          return <div key={String(entry.id ?? entry.entryId ?? index)} className="group flex items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 transition hover:border-primary/30" data-testid={`row-log-entry-${entry.id ?? index}`}>
-            <div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary"><Utensils size={18} /></div><div className="min-w-0"><p className="truncate font-bold">{entry.label || (entry.components?.[0]?.name ?? 'Duke dining meal')}</p><p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground"><Clock3 size={12} />{entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Logged meal'} · {entry.components?.length ?? 0} items</p></div></div>
+           const itemSummary = entry.components?.map((component) => `${component.quantity !== 1 ? `${component.quantity}× ` : ''}${component.name || component.manualName || component.detailOid || 'Unnamed item'}`) ?? [];
+           return <div key={String(entry.id ?? entry.entryId ?? index)} className="group flex items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 transition hover:border-primary/30" data-testid={`row-log-entry-${entry.id ?? index}`}>
+             <div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary"><Utensils size={18} /></div><div className="min-w-0"><p className="font-bold">{itemSummary.join(' · ') || entry.label || 'Logged meal'}</p>{entry.label && !['Duke dining meal', 'Manual entry'].includes(entry.label) && <p className="mt-1 text-xs font-semibold text-muted-foreground">{entry.label}</p>}<p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><Clock3 size={12} />{entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Logged meal'} · {entry.components?.length ?? 0} items</p></div></div>
             <div className="flex shrink-0 items-center gap-3"><p className="font-display text-lg font-bold">{displayNum(total.calories)}<span className="ml-1 text-xs font-medium text-muted-foreground">kcal</span></p><button onClick={() => remove(entry)} className="rounded-lg p-2 text-muted-foreground opacity-0 transition hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100" data-testid={`button-delete-log-${entry.id ?? index}`} aria-label="Delete meal"><Trash2 size={15} /></button></div>
           </div>;
         })}</div> : <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center" data-testid="empty-log"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-secondary text-primary"><Utensils size={21} /></div><p className="mt-4 font-bold">Your day starts here</p><p className="mt-1 text-sm text-muted-foreground">Nothing logged for {date === today() ? 'today' : shortDate(date)} yet.</p></div>}
@@ -188,7 +189,30 @@ function Build() {
       setItems([...map.values()]);
     }).catch(() => setError('We could not load this menu.')).finally(() => setItemsLoading(false));
   }, [menuOid, unitId, menus]);
-  useEffect(() => { if (!components.length) { setTotals(blankTotals); return; } computeMeal(components).then(setTotals).catch(() => setTotals(components.reduce((sum, item) => { const n = item.nutrition ?? blankTotals; return { calories: sum.calories + totalNumber(n.calories) * item.quantity, proteinG: sum.proteinG + totalNumber(n.proteinG) * item.quantity, totalFatG: sum.totalFatG + totalNumber(n.totalFatG) * item.quantity, totalCarbG: sum.totalCarbG + totalNumber(n.totalCarbG) * item.quantity }; }, blankTotals))); }, [components]);
+  useEffect(() => {
+    if (!components.length) {
+      setTotals(blankTotals);
+      return;
+    }
+    const optimisticTotals = components.reduce((sum, item) => {
+      const nutrition = item.nutrition ?? {
+        calories: item.calories,
+        proteinG: item.proteinG,
+        totalFatG: item.totalFatG,
+        totalCarbG: item.totalCarbG,
+      };
+      return {
+        calories: sum.calories + totalNumber(nutrition.calories) * item.quantity,
+        proteinG: sum.proteinG + totalNumber(nutrition.proteinG) * item.quantity,
+        totalFatG: sum.totalFatG + totalNumber(nutrition.totalFatG) * item.quantity,
+        totalCarbG: sum.totalCarbG + totalNumber(nutrition.totalCarbG) * item.quantity,
+      };
+    }, blankTotals);
+    setTotals(optimisticTotals);
+    computeMeal(components).then(setTotals).catch(() => {
+      // Keep the optimistic total visible when the API is temporarily unavailable.
+    });
+  }, [components]);
   const visibleItems = useMemo(() => items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [items, query]);
   const add = async (item: FoodItem) => {
     const existing = components.find((component) => component.detailOid === item.detailOid);
