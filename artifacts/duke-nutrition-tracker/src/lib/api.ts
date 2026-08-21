@@ -195,7 +195,7 @@ export async function getLog(date: string): Promise<DayLog> {
     date: payload?.date ?? date,
     entries: entries.map((entry: any) => ({
       ...entry,
-      id: entry.id ?? entry.entryId ?? entry.entry_id,
+      id: entry.id ?? entry.entryId ?? entry.entry_id ?? entry.logId ?? entry.log_id ?? entry.uuid,
       components: asArray(entry.components ?? entry.items).map((component: any) => ({
         ...component,
         name: component.name ?? component.itemName ?? component.manualName ?? component.detailOid ?? 'Unnamed item',

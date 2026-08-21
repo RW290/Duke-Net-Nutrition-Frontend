@@ -12,8 +12,18 @@ import {
 } from '@/lib/api';
 
 const today = () => new Date().toISOString().slice(0, 10);
-const prettyDate = (value: string) => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(`${value}T12:00:00`));
-const shortDate = (value: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(`${value}T12:00:00`));
+const calendarDate = (value: string) => {
+  const parsed = new Date(`${value}T12:00:00`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+const prettyDate = (value: string) => {
+  const parsed = calendarDate(value);
+  return parsed ? new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(parsed) : 'Selected day';
+};
+const shortDate = (value: string) => {
+  const parsed = calendarDate(value);
+  return parsed ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(parsed) : 'Choose date';
+};
 const blankTotals: MealTotals = { calories: 0, proteinG: 0, totalFatG: 0, totalCarbG: 0 };
 const totalNumber = (v: unknown) => Number.isFinite(Number(v)) ? Number(v) : 0;
 const displayNum = (v: unknown) => v == null ? '—' : Math.round(totalNumber(v));
@@ -121,7 +131,7 @@ function Home() {
       <SectionHeading eyebrow="Your food, in focus" title={date === today() ? 'Today at a glance' : prettyDate(date)} detail="A quiet place to keep track of what fuels your day." />
       <div className="flex items-center gap-1 rounded-2xl border border-border bg-card p-1.5 shadow-sm">
         <button onClick={() => changeDate(-1)} className="rounded-xl p-2 text-muted-foreground hover:bg-muted hover:text-foreground" data-testid="button-previous-day"><ArrowLeft size={16} /></button>
-        <label className="relative flex items-center gap-2 px-2 text-sm font-bold"><CalendarDays size={16} className="text-primary" /><input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="absolute inset-0 cursor-pointer opacity-0" data-testid="input-log-date" /><span>{shortDate(date)}</span></label>
+        <label className="relative flex items-center gap-2 px-2 text-sm font-bold"><CalendarDays size={16} className="text-primary" /><input type="date" value={date} onChange={(event) => { const nextDate = event.target.value; if (calendarDate(nextDate)) setDate(nextDate); }} className="absolute inset-0 cursor-pointer opacity-0" data-testid="input-log-date" /><span>{shortDate(date)}</span></label>
         <button onClick={() => changeDate(1)} className="rounded-xl p-2 text-muted-foreground hover:bg-muted hover:text-foreground" data-testid="button-next-day"><ArrowRight size={16} /></button>
       </div>
     </div>
@@ -148,9 +158,11 @@ function Home() {
         {log?.entries.length ? <div className="space-y-3">{log.entries.map((entry, index) => {
           const total = entry.total ?? (entry as any).dayTotal ?? blankTotals;
            const itemSummary = entry.components?.map((component) => `${component.quantity !== 1 ? `${component.quantity}× ` : ''}${component.name || component.manualName || component.detailOid || 'Unnamed item'}`) ?? [];
+            const entryId = entry.id ?? entry.entryId;
+            const editLabel = (entry.label ?? itemSummary.join(', ')) || 'logged meal';
            return <div key={String(entry.id ?? entry.entryId ?? index)} className="group flex items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 transition hover:border-primary/30" data-testid={`row-log-entry-${entry.id ?? index}`}>
              <div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary"><Utensils size={18} /></div><div className="min-w-0"><p className="font-bold">{itemSummary.join(' · ') || entry.label || 'Logged meal'}</p>{entry.label && !['Duke dining meal', 'Manual entry'].includes(entry.label) && <p className="mt-1 text-xs font-semibold text-muted-foreground">{entry.label}</p>}<p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><Clock3 size={12} />{entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Logged meal'} · {entry.components?.length ?? 0} items</p></div></div>
-             <div className="flex shrink-0 items-center gap-1.5"><p className="font-display text-lg font-bold">{displayNum(total.calories)}<span className="ml-1 text-xs font-medium text-muted-foreground">kcal</span></p>{(entry.id ?? entry.entryId) != null && <Link href={`/build?edit=${encodeURIComponent(String(entry.id ?? entry.entryId))}&date=${encodeURIComponent(date)}`} className="rounded-lg p-2 text-muted-foreground transition hover:bg-secondary hover:text-primary" data-testid={`button-edit-log-${entry.id ?? index}`} aria-label="Edit meal"><Pencil size={15} /></Link>}<button onClick={() => remove(entry)} className="rounded-lg p-2 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive" data-testid={`button-delete-log-${entry.id ?? index}`} aria-label="Delete meal"><Trash2 size={15} /></button></div>
+             <div className="flex shrink-0 flex-col items-end gap-1.5"><p className="font-display text-lg font-bold">{displayNum(total.calories)}<span className="ml-1 text-xs font-medium text-muted-foreground">kcal</span></p><div className="flex items-center gap-1">{entryId != null && <Link href={`/build?edit=${encodeURIComponent(String(entryId))}&date=${encodeURIComponent(date)}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-bold text-primary transition hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2" data-testid={`button-edit-log-${entryId}`} aria-label={`Edit meal: ${editLabel}`}><Pencil size={14} /> Edit meal</Link>}<button onClick={() => remove(entry)} className="inline-flex min-h-9 items-center justify-center rounded-lg p-2 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2" data-testid={`button-delete-log-${entry.id ?? index}`} aria-label="Delete meal"><Trash2 size={15} /></button></div></div>
           </div>;
         })}</div> : <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center" data-testid="empty-log"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-secondary text-primary"><Utensils size={21} /></div><p className="mt-4 font-bold">Your day starts here</p><p className="mt-1 text-sm text-muted-foreground">Nothing logged for {date === today() ? 'today' : shortDate(date)} yet.</p></div>}
       </section>
@@ -350,6 +362,16 @@ function Build() {
     }
     setComponents((current) => current.map((item) => matches(item) ? { ...item, quantity: Number(quantity.toFixed(2)) } : item));
   };
+  const removeComponent = (component: MealComponent) => {
+    setComponents((current) => current.filter((item) => item !== component));
+  };
+  const clearAllComponents = () => {
+    setComponents([]);
+    setSelectedDish(null);
+    setActivePreset('');
+    setSaved(false);
+    try { localStorage.removeItem('blue-plate-draft'); } catch { /* Storage may be disabled. */ }
+  };
   const baseSections = (dish: Dish) => dish.sections.filter((section) => (section.role ?? section.header ?? '').toLowerCase().includes('base'));
   const presetSections = (dish: Dish) => dish.sections.filter((section) => !baseSections(dish).includes(section));
   const setAsServed = async (dish: Dish, presetName: string) => {
@@ -415,8 +437,8 @@ function Build() {
          </div> : dishMenu.dishes.length || dishMenu.standalone.length ? <div className="space-y-5">{dishMenu.dishes.length > 0 && <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-primary">Build a dish</p><div className="space-y-2">{dishMenu.dishes.filter((dish) => dish.dishName.toLowerCase().includes(query.toLowerCase())).map((dish) => <DishCard key={dish.dishName} dish={dish} onOpen={openDish} />)}</div></div>}{dishMenu.standalone.length > 0 && <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-primary">Standalone items</p><div className="space-y-2">{dishMenu.standalone.flatMap((category) => category.items).filter((item) => item.name.toLowerCase().includes(query.toLowerCase())).map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div></div>}</div> : visibleItems.length ? <div className="space-y-2">{visibleItems.map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div> : <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center"><Search className="mx-auto text-muted-foreground" size={24} /><p className="mt-3 font-bold">No menu items found</p><p className="mt-1 text-sm text-muted-foreground">Try another search or choose a different menu.</p></div>}
       </div>
       <aside className="h-fit rounded-[24px] border border-border bg-card p-5 lg:sticky lg:top-24">
-        <div className="mb-5 flex items-center justify-between"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-primary">Your plate</p><h2 className="mt-1 font-display text-2xl font-bold tracking-[-.04em]">Review meal</h2></div><span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-primary">{components.length} items</span></div>
-         {components.length ? <div className="mb-5 space-y-3">{components.map((item) => <div key={item.detailOid ?? item.name} className="flex items-center justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-bold">{item.name}</p><p className="text-xs text-muted-foreground">{displayNum(scaledMacros[item.detailOid ?? '']?.calories ?? item.nutrition?.calories)} kcal at {item.quantity}×</p></div><QuantityControls item={item as FoodItem} quantity={item.quantity} onChange={(quantity) => updateQuantity(item.detailOid ?? `manual:${item.name}`, quantity)} /></div>)}</div> : <div className="mb-5 rounded-xl bg-muted/70 p-5 text-center text-sm text-muted-foreground">Tap a dish or item to start your plate.</div>}
+         <div className="mb-5 flex items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-primary">Your plate</p><h2 className="mt-1 font-display text-2xl font-bold tracking-[-.04em]">Review meal</h2></div><div className="flex shrink-0 items-center gap-2"><span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-primary">{components.length} items</span>{components.length > 0 && <button onClick={clearAllComponents} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-destructive/25 px-2 text-xs font-bold text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2" data-testid="button-clear-plate" aria-label="Clear all items"><Trash2 size={13} /> Clear all</button>}</div></div>
+          {components.length ? <div className="mb-5 space-y-3">{components.map((item) => <div key={item.detailOid ?? item.name} className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{item.name}</p><p className="text-xs text-muted-foreground">{displayNum(scaledMacros[item.detailOid ?? '']?.calories ?? item.nutrition?.calories)} kcal at {item.quantity}×</p><QuantityControls item={item as FoodItem} quantity={item.quantity} onChange={(quantity) => updateQuantity(item.detailOid ?? `manual:${item.name}`, quantity)} /></div><button onClick={() => removeComponent(item)} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-destructive/25 px-2.5 text-xs font-bold text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2" data-testid={`button-remove-review-${item.detailOid ?? item.name}`} aria-label={`Remove ${item.name}`}><Trash2 size={14} /> Remove</button></div>)}</div> : <div className="mb-5 rounded-xl bg-muted/70 p-5 text-center text-sm text-muted-foreground">Tap a dish or item to start your plate.</div>}
         {totalsPending && <p className="mb-2 text-xs font-semibold text-muted-foreground">Updating totals…</p>}<TotalsStrip totals={totals} compact /><button disabled={!components.length || editLoading} onClick={save} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40" data-testid="button-log-meal"><Check size={17} /> {editEntryId ? 'Update this meal' : 'Log this meal'}</button>
       </aside>
     </div>
