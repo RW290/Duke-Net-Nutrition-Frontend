@@ -150,11 +150,6 @@ export async function getLog(date: string): Promise<DayLog> {
 export async function deleteLogEntry(entryId: string | number): Promise<void> {
   await request(`/log/${encodeURIComponent(entryId)}`, { method: 'DELETE' });
 }
-export async function parseReceipt(file: File): Promise<any> {
-  const form = new FormData();
-  form.append('image', file);
-  return request('/receipts/parse', { method: 'POST', body: form });
-}
 export async function lookupFood(name: string): Promise<any> {
   return request(`/units/lookup?name=${encodeURIComponent(name)}`);
 }

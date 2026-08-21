@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Switch, useLocation } from 'wouter';
 import {
   ArrowLeft, ArrowRight, CalendarDays, Check, CircleAlert, Clock3,
-  FileUp, Flame, Home as HomeIcon, Minus, Plus, RefreshCw, Search, Trash2,
-  Utensils, X, Zap,
+  Flame, Home as HomeIcon, Minus, Plus, RefreshCw, Search, Trash2, Utensils,
 } from 'lucide-react';
 import {
   computeMeal, deleteLogEntry, getLog, getMenuDishes, getMenuItems, getMenus,
-  getNutrition, getUnits, logMeal, lookupFood, parseReceipt, type DayLog,
+  getNutrition, getUnits, logMeal, lookupFood, type DayLog,
   type FoodItem, type LogEntry, type MealComponent, type MealTotals, type Unit,
 } from '@/lib/api';
 
@@ -23,7 +22,6 @@ function AppShell({ children }: { children: ReactNode }) {
   const nav = [
     { href: '/', label: 'Today', icon: HomeIcon },
     { href: '/build', label: 'Build', icon: Utensils },
-    { href: '/receipt', label: 'Receipt', icon: FileUp },
     { href: '/manual', label: 'Manual', icon: Plus },
   ];
   return (
@@ -139,8 +137,8 @@ function Home() {
           </div>
         </div>
         <div className="flex flex-col justify-between rounded-[24px] border border-border bg-card p-6">
-          <div><p className="text-xs font-bold uppercase tracking-[.16em] text-muted-foreground">Keep going</p><h2 className="mt-3 font-display text-2xl font-bold tracking-[-.04em]">What did you eat?</h2><p className="mt-2 max-w-xs text-sm leading-6 text-muted-foreground">Build from a Duke dining hall, scan a receipt, or add something from off campus.</p></div>
-          <div className="mt-6 flex flex-wrap gap-2"><Link href="/build" className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:-translate-y-0.5" data-testid="link-build-meal">Build a meal <ArrowRight size={15} /></Link><Link href="/receipt" className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-foreground hover:bg-muted" data-testid="link-upload-receipt"><FileUp size={15} /> Receipt</Link></div>
+          <div><p className="text-xs font-bold uppercase tracking-[.16em] text-muted-foreground">Keep going</p><h2 className="mt-3 font-display text-2xl font-bold tracking-[-.04em]">What did you eat?</h2><p className="mt-2 max-w-xs text-sm leading-6 text-muted-foreground">Build from a Duke dining hall or add something from off campus.</p></div>
+          <div className="mt-6 flex flex-wrap gap-2"><Link href="/build" className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:-translate-y-0.5" data-testid="link-build-meal">Build a meal <ArrowRight size={15} /></Link><Link href="/manual" className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-sm font-bold text-foreground hover:bg-muted" data-testid="link-manual-food">Add manually</Link></div>
         </div>
       </div>
       <section className="pt-4">
@@ -216,30 +214,6 @@ function Build() {
   </div>;
 }
 
-function Receipt() {
-  const [file, setFile] = useState<File | null>(null);
-  const [matches, setMatches] = useState<any[]>([]);
-  const [selected, setSelected] = useState<Record<number, boolean>>({});
-  const [loading, setLoading] = useState(false);
-  const [logged, setLogged] = useState(false);
-  const [error, setError] = useState('');
-  const onFile = async (event: ChangeEvent<HTMLInputElement>) => { const next = event.target.files?.[0]; if (!next) return; setFile(next); setLoading(true); setError(''); setLogged(false); try { const payload: any = await parseReceipt(next); const list = Array.isArray(payload) ? payload : payload?.matches ?? payload?.items ?? payload?.candidates ?? []; setMatches(list.map((item: any) => ({ ...item, name: item.name ?? item.itemName ?? item.matchedName ?? 'Unrecognized item', confidence: totalNumber(item.confidence ?? item.score), detailOid: item.detailOid ?? item.detail_oid ?? item.oid, nutrition: item.nutrition }))); setSelected(Object.fromEntries(list.map((_: any, index: number) => [index, true]))); } catch { setError('We could not read that receipt. Try a clearer photo or add items manually.'); } finally { setLoading(false); } };
-  const selectedItems: MealComponent[] = matches.filter((_, index) => selected[index]).map((item) => ({ ...item, quantity: 1, ...(item.detailOid ? { detailOid: String(item.detailOid) } : {}) }));
-  const confirm = async () => { if (!selectedItems.length) return; await logMeal(selectedItems, 'Receipt meal', new Date().toISOString()); setLogged(true); };
-  return <div className="page-in">
-    <SectionHeading eyebrow="Receipt check" title="Bring in a receipt" detail="We’ll suggest matches from Duke dining, then you stay in control before anything reaches your log." />
-    {!matches.length && !loading && <label className="group flex cursor-pointer flex-col items-center rounded-[28px] border-2 border-dashed border-primary/25 bg-secondary/30 px-6 py-14 text-center transition hover:border-primary/60" data-testid="label-upload-receipt"><input type="file" accept="image/*" onChange={onFile} className="sr-only" data-testid="input-receipt-file" /><span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[5px_5px_0_hsl(var(--accent))] transition group-hover:-translate-y-1"><FileUp size={28} /></span><p className="mt-6 font-display text-xl font-bold">Drop a receipt here</p><p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">A clear photo works best. JPG, PNG, or HEIC up to 10 MB.</p><span className="mt-6 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground">Choose photo</span></label>}
-    {loading && <LoadingState label="Reading your receipt" />}
-    {error && <div className="mt-4"><ErrorState message={error} onRetry={() => setFile(null)} /></div>}
-    {matches.length > 0 && <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-      <div><div className="mb-4 flex items-center justify-between"><div><p className="font-display text-xl font-bold">Check the matches</p><p className="text-sm text-muted-foreground">{file?.name} · {matches.length} suggestions</p></div><button onClick={() => { setMatches([]); setFile(null); }} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-muted-foreground hover:bg-muted" data-testid="button-replace-receipt"><X size={15} /> Replace</button></div>
-        <div className="space-y-2">{matches.map((item, index) => <button key={`${item.name}-${index}`} onClick={() => setSelected({ ...selected, [index]: !selected[index] })} className={`flex w-full items-center justify-between rounded-2xl border p-4 text-left transition ${selected[index] ? 'border-primary bg-secondary/35' : 'border-border bg-card opacity-60'}`} data-testid={`button-receipt-match-${index}`}><div className="flex min-w-0 items-center gap-3"><span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${selected[index] ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{selected[index] ? <Check size={15} /> : <X size={15} />}</span><div className="min-w-0"><p className="truncate font-bold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.confidence ? `${Math.round(item.confidence * (item.confidence <= 1 ? 100 : 1))}% match` : 'Needs your review'}</p></div></div><span className="text-xs font-bold text-muted-foreground">{displayNum(item.nutrition?.calories)} kcal</span></button>)}</div>
-      </div>
-      <aside className="h-fit rounded-[24px] border border-border bg-card p-5 lg:sticky lg:top-24"><p className="text-[11px] font-bold uppercase tracking-[.16em] text-primary">Before you log</p><h2 className="mt-2 font-display text-2xl font-bold tracking-[-.04em]">Looks right?</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Only selected matches will be added. Uncertain items are left out until you approve them.</p><div className="my-5 rounded-xl bg-muted p-4"><p className="text-xs font-bold uppercase tracking-[.1em] text-muted-foreground">Selected</p><p className="mt-1 font-display text-2xl font-bold">{selectedItems.length}<span className="ml-1 text-sm font-medium text-muted-foreground">items</span></p></div><button onClick={confirm} disabled={!selectedItems.length || logged} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground disabled:opacity-50" data-testid="button-confirm-receipt">{logged ? <><Check size={17} /> Added to your log</> : <><Zap size={16} /> Confirm and log</>}</button>{logged && <Link href="/" className="mt-3 block text-center text-sm font-bold text-primary underline" data-testid="link-view-receipt-log">View today’s log</Link>}</aside>
-    </div>}
-  </div>;
-}
-
 function Manual() {
   const [name, setName] = useState('');
   const [calories, setCalories] = useState('');
@@ -277,7 +251,7 @@ function NotFound() {
 }
 
 function Router() {
-  return <Switch><Route path="/" component={Home} /><Route path="/build" component={Build} /><Route path="/receipt" component={Receipt} /><Route path="/manual" component={Manual} /><Route component={NotFound} /></Switch>;
+  return <Switch><Route path="/" component={Home} /><Route path="/build" component={Build} /><Route path="/manual" component={Manual} /><Route component={NotFound} /></Switch>;
 }
 
 export default function App() {

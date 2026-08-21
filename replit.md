@@ -1,6 +1,6 @@
 # Duke Nutrition Tracker
 
-A phone-first PWA for browsing Duke dining menus, calculating macros, logging meals, and confirming receipt matches.
+A phone-first PWA for browsing Duke dining menus, calculating macros, and logging meals.
 
 ## Run & Operate
 
@@ -23,7 +23,7 @@ A phone-first PWA for browsing Duke dining menus, calculating macros, logging me
 
 ## Where things live
 
-- `artifacts/duke-nutrition-tracker/src/App.tsx` — routed journal, menu builder, receipt review, and manual entry screens
+- `artifacts/duke-nutrition-tracker/src/App.tsx` — routed journal, menu builder, and manual entry screens
 - `artifacts/duke-nutrition-tracker/src/lib/api.ts` — typed defensive client for the live Duke nutrition API
 - `artifacts/duke-nutrition-tracker/src/index.css` — Duke Blue visual system and responsive styling
 
@@ -31,13 +31,12 @@ A phone-first PWA for browsing Duke dining menus, calculating macros, logging me
 
 - The frontend calls `https://duke-nutrition-api.fly.dev` directly; the workspace API server is not part of this product's runtime path.
 - `detailOid` values are kept only in current React state and are never written to browser storage because the backend reissues them daily.
-- Menu, receipt, and manual flows all require a reviewable client state before POSTing to `/log`.
+- Menu and manual flows require a reviewable client state before POSTing to `/log`.
 
 ## Product
 
 - Daily log with date navigation, totals, and deletion
 - Duke hall/menu browsing with live nutrition totals and decimal servings
-- Receipt parsing with explicit match confirmation
 - Manual/off-campus entry fallback
 
 ## User preferences
