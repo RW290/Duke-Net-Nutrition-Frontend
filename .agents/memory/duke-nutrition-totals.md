@@ -7,4 +7,4 @@ The Duke `/meals/compute` response puts aggregate macros under `totalNutrition`,
 
 **Why:** Normalizing only generic `total` or `totals` envelopes makes a valid computed meal appear as zero.
 
-**How to apply:** Support `totalNutrition` at the API boundary and calculate a local optimistic aggregate from selected components so the review panel responds immediately before the server result arrives.
+**How to apply:** Support `totalNutrition` at the API boundary and use the debounced server result as the source of truth for the review panel. Show a brief updating state rather than calculating a separate client aggregate.

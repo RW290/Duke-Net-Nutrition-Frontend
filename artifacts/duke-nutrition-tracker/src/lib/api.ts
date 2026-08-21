@@ -1,7 +1,7 @@
 const API_BASE = 'https://duke-nutrition-api.fly.dev';
 
 export type Unit = { id: string | number; name: string };
-export type Nutrition = { calories: number; proteinG: number; totalFatG: number; totalCarbG: number; serving?: string; [key: string]: unknown };
+export type Nutrition = { calories: number | null; proteinG: number | null; totalFatG: number | null; totalCarbG: number | null; serving?: string; [key: string]: unknown };
 export type FoodItem = {
   detailOid: string;
   name: string;
@@ -12,6 +12,16 @@ export type FoodItem = {
   nutrition?: Nutrition;
   [key: string]: unknown;
 };
+export type DishSection = {
+  role?: string;
+  header?: string;
+  selectionHint?: 'pick_one' | 'pick_any' | string;
+  categoryId?: string;
+  items: FoodItem[];
+};
+export type Dish = { dishName: string; sections: DishSection[] };
+export type StandaloneCategory = { header: string; items: FoodItem[] };
+export type DishMenu = { dishes: Dish[]; standalone: StandaloneCategory[]; allItems: FoodItem[] };
 export type MealComponent = {
   detailOid?: string;
   name: string;
@@ -26,7 +36,8 @@ export type MealComponent = {
   totalCarbG?: number;
   [key: string]: unknown;
 };
-export type MealTotals = { calories: number; proteinG: number; totalFatG: number; totalCarbG: number };
+export type MealTotals = { calories: number | null; proteinG: number | null; totalFatG: number | null; totalCarbG: number | null; incomplete?: string[] };
+export type MealComputation = { totals: MealTotals; components: Record<string, Nutrition> };
 export type LogEntry = { id?: string | number; entryId?: string | number; label?: string; timestamp?: string; components?: MealComponent[]; total?: MealTotals; [key: string]: unknown };
 export type DayLog = { date: string; entries: LogEntry[]; dayTotal: MealTotals };
 
@@ -44,14 +55,15 @@ const num = (value: unknown, fallback = 0) => {
   const result = Number(value);
   return Number.isFinite(result) ? result : fallback;
 };
+const macro = (value: unknown) => value == null ? null : num(value);
 const normalizeNutrition = (value: any): Nutrition => {
   const source = value?.nutrition ?? value?.nutrients ?? value?.totalNutrition ?? value?.totals ?? value?.total ?? value?.dayTotal ?? value?.data ?? value ?? {};
   return {
     ...source,
-    calories: num(source.calories ?? source.cal ?? source.energy),
-    proteinG: num(source.proteinG ?? source.protein ?? source.protein_g),
-    totalFatG: num(source.totalFatG ?? source.fatG ?? source.totalFat ?? source.fat),
-    totalCarbG: num(source.totalCarbG ?? source.carbsG ?? source.carbohydrates ?? source.carbs),
+    calories: macro(source.calories ?? source.cal ?? source.energy),
+    proteinG: macro(source.proteinG ?? source.protein ?? source.protein_g),
+    totalFatG: macro(source.totalFatG ?? source.fatG ?? source.totalFat ?? source.fat),
+    totalCarbG: macro(source.totalCarbG ?? source.carbsG ?? source.carbohydrates ?? source.carbs),
     serving: source.serving ?? source.servingSize ?? source.portion,
   };
 };
@@ -75,13 +87,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function requestMenuData<T>(path: string, refresh = false): Promise<T> {
+  return request<T>(refresh ? `${path}${path.includes('?') ? '&' : '?'}refresh=true` : path);
+}
+
 export async function getUnits(): Promise<Unit[]> {
   const payload: any = await request('/units');
   return asArray(payload).map((unit) => ({ id: unit.id ?? unit.unitId ?? unit.unit_id, name: unit.name ?? unit.unitName ?? String(unit.id) }));
 }
 
-export async function getMenus(unitId: string | number): Promise<any[]> {
-  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/menus?refresh=true`);
+export async function getMenus(unitId: string | number, refresh = false): Promise<any[]> {
+  const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
   const periods = asArray(payload?.periods ?? payload);
   if (periods.length) {
     return periods.map((period: any) => ({ ...period, menuOid: String(period.menuOid ?? period.menu_oid ?? period.oid ?? period.id ?? ''), name: period.name ?? period.menuName ?? period.label ?? 'Today’s menu' }));
@@ -89,8 +105,8 @@ export async function getMenus(unitId: string | number): Promise<any[]> {
   return [{ menuOid: `direct-${unitId}`, name: 'Current menu', direct: true }];
 }
 
-export async function getDirectItems(unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/menus?refresh=true`);
+export async function getDirectItems(unitId: string | number, refresh = false): Promise<FoodItem[]> {
+  const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
   return flattenItems(payload?.directItems ?? payload, undefined, unitId);
 }
 
@@ -114,17 +130,39 @@ function flattenItems(payload: any, menuOid?: string, unitId?: string | number):
   return [...unique.values()].filter((item) => item.detailOid);
 }
 
-export async function getMenuItems(menuOid: string, unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/menus/${encodeURIComponent(menuOid)}/items?refresh=true`);
+function normalizeDishMenu(payload: any, menuOid?: string, unitId?: string | number): DishMenu {
+  const normalizeSection = (section: any): DishSection => ({
+    ...section,
+    role: section?.role ?? section?.name,
+    header: section?.header ?? section?.name ?? section?.role ?? 'Choose ingredients',
+    selectionHint: section?.selectionHint,
+    categoryId: section?.categoryId ?? section?.category_id,
+    items: asArray(section?.items ?? section).map((item) => normalizeItem(item, menuOid, unitId)).filter((item) => item.detailOid),
+  });
+  const dishes: Dish[] = asArray(payload?.dishes).map((dish: any) => ({
+    ...dish,
+    dishName: String(dish?.dishName ?? dish?.name ?? 'Build your dish'),
+    sections: asArray(dish?.sections).map(normalizeSection).filter((section) => section.items.length),
+  })).filter((dish) => dish.sections.length);
+  const standalone: StandaloneCategory[] = asArray(payload?.standalone).map((category: any) => ({
+    header: String(category?.header ?? category?.name ?? 'Menu items'),
+    items: asArray(category?.items ?? category).map((item) => normalizeItem(item, menuOid, unitId)).filter((item) => item.detailOid),
+  })).filter((category) => category.items.length);
+  const allItems = [...dishes.flatMap((dish) => dish.sections.flatMap((section) => section.items)), ...standalone.flatMap((category) => category.items)];
+  return { dishes, standalone, allItems: [...new Map(allItems.map((item) => [item.detailOid, item])).values()] };
+}
+
+export async function getMenuItems(menuOid: string, unitId: string | number, refresh = false): Promise<FoodItem[]> {
+  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/items`, refresh);
   return flattenItems(payload, menuOid, unitId);
 }
-export async function getMenuDishes(menuOid: string, unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/menus/${encodeURIComponent(menuOid)}/dishes?refresh=true`);
-  return flattenItems(payload, menuOid, unitId);
+export async function getMenuDishes(menuOid: string, unitId: string | number, refresh = false): Promise<DishMenu> {
+  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/dishes`, refresh);
+  return normalizeDishMenu(payload, menuOid, unitId);
 }
-export async function getUnitDishes(unitId: string | number): Promise<FoodItem[]> {
-  const payload: any = await request(`/units/${encodeURIComponent(unitId)}/dishes?refresh=true`);
-  return flattenItems(payload, undefined, unitId);
+export async function getUnitDishes(unitId: string | number, refresh = false): Promise<DishMenu> {
+  const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/dishes`, refresh);
+  return normalizeDishMenu(payload, undefined, unitId);
 }
 export async function getNutrition(detailOid: string): Promise<Nutrition> {
   const payload: any = await request(`/items/${encodeURIComponent(detailOid)}/nutrition`);
@@ -133,9 +171,14 @@ export async function getNutrition(detailOid: string): Promise<Nutrition> {
 export async function scaleItem(detailOid: string, quantity: number, menuOid?: string, unitId?: string | number): Promise<any> {
   return request(`/items/${encodeURIComponent(detailOid)}/scale`, { method: 'POST', body: JSON.stringify({ quantity, menuOid, unitId }) });
 }
-export async function computeMeal(components: MealComponent[]): Promise<MealTotals> {
+export async function computeMeal(components: MealComponent[]): Promise<MealComputation> {
   const payload: any = await request('/meals/compute', { method: 'POST', body: JSON.stringify({ components }) });
-  return normalizeNutrition(payload) as MealTotals;
+  const computedComponents = asArray(payload?.components).reduce((result: Record<string, Nutrition>, component: any) => {
+    const oid = component?.detailOid ?? component?.detail_oid;
+    if (oid) result[String(oid)] = normalizeNutrition(component);
+    return result;
+  }, {});
+  return { totals: normalizeNutrition(payload), components: computedComponents };
 }
 export async function logMeal(components: MealComponent[], label?: string, timestamp?: string): Promise<any> {
   const persistedComponents = components.map((component) => ({
