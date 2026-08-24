@@ -8,7 +8,7 @@ import {
   computeMeal, deleteLogEntry, getDirectItems, getLog, getMenuDishes,
   getMenuItems, getMenus, getNutrition, getUnitDishes, getUnits, logMeal,
   lookupFood, type DayLog,
-  type Dish, type DishMenu, type FoodItem, type LogEntry, type MealComponent, type MealTotals, type Unit,
+  type Dish, type DishMenu, type FoodItem, type LogEntry, type MealComponent, type MealTotals, type MenuDay, type Unit,
 } from '@/lib/api';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -196,7 +196,8 @@ function Build() {
   const editDate = editParams.get('date') ?? today();
   const [units, setUnits] = useState<Unit[]>([]);
   const [unitId, setUnitId] = useState('');
-  const [menus, setMenus] = useState<any[]>([]);
+  const [menus, setMenus] = useState<MenuDay[]>([]);
+  const [menuDate, setMenuDate] = useState('');
   const [menuOid, setMenuOid] = useState('');
   const [items, setItems] = useState<FoodItem[]>([]);
   const [dishMenu, setDishMenu] = useState<DishMenu>({ dishes: [], standalone: [], allItems: [] });
@@ -220,6 +221,12 @@ function Build() {
   });
   const restoredDraftKey = useRef<string | null>(null);
   const hydratedEdit = useRef<string | null>(null);
+  const selectDefaultMenuDay = (days: MenuDay[]) => {
+    const selectedDay = days.find((day) => day.date === today()) ?? days[0];
+    setMenus(days);
+    setMenuDate(selectedDay?.date ?? '');
+    setMenuOid(selectedDay?.periods[0]?.menuOid ?? '');
+  };
   useEffect(() => {
     if (!editEntryId) {
       setEditLoading(false);
@@ -246,14 +253,18 @@ function Build() {
       if (availableUnit ?? list[0]) setUnitId(String((availableUnit ?? list[0]).id));
     }).catch(() => setError('Dining halls are taking a moment to answer.')).finally(() => setLoading(false));
   }, []);
-  useEffect(() => { if (!unitId) return; setError(''); setItems([]); setDishMenu({ dishes: [], standalone: [], allItems: [] }); setSelectedDish(null); setComponents([]); setMenus([]); setMenuOid(''); getMenus(unitId).then((list) => { setMenus(list); if (list[0]) setMenuOid(list[0].menuOid); }).catch(() => setError('Menus are not available right now.')); }, [unitId]);
+  useEffect(() => { if (!unitId) return; setError(''); setItems([]); setDishMenu({ dishes: [], standalone: [], allItems: [] }); setSelectedDish(null); setComponents([]); setMenus([]); setMenuDate(''); setMenuOid(''); getMenus(unitId).then(selectDefaultMenuDay).catch(() => setError('Menus are not available right now.')); }, [unitId]);
   useEffect(() => {
     if (!menuOid || !unitId) return;
-    const selectedMenu = menus.find((menu) => menu.menuOid === menuOid);
+    const selectedDay = menus.find((day) => day.date === menuDate);
+    const selectedMenu = selectedDay?.periods.find((period) => period.menuOid === menuOid);
+    if (!selectedMenu) return;
+    let cancelled = false;
     setItemsLoading(true);
     const itemRequest = selectedMenu?.direct ? getDirectItems(unitId, forceRefresh) : getMenuItems(menuOid, unitId, forceRefresh);
     const dishRequest = selectedMenu?.direct ? getUnitDishes(unitId, forceRefresh) : getMenuDishes(menuOid, unitId, forceRefresh);
     Promise.allSettled([itemRequest, dishRequest]).then(([menuResult, dishResult]) => {
+      if (cancelled) return;
       const menuItems = menuResult.status === 'fulfilled' ? menuResult.value : [];
       const structured = dishResult.status === 'fulfilled' ? dishResult.value : null;
       const map = new Map([...menuItems, ...(structured?.allItems ?? [])].map((item) => [item.detailOid, item]));
@@ -261,8 +272,14 @@ function Build() {
       setDishMenu(structured?.allItems.length ? structured : { dishes: [], standalone: [{ header: 'Menu items', items: menuItems }], allItems: menuItems });
       if (!map.size) setError('We could not load this menu.');
       else setError('');
-    }).finally(() => { setItemsLoading(false); setForceRefresh(false); });
-  }, [menuOid, unitId, menus]);
+    }).finally(() => {
+      if (!cancelled) {
+        setItemsLoading(false);
+        setForceRefresh(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [menuDate, menuOid, unitId, menus]);
   useEffect(() => {
     if (editEntryId || !unitId || !menuOid || !dishMenu.allItems.length) return;
     const key = `${unitId}:${menuOid}`;
@@ -337,6 +354,7 @@ function Build() {
   }, [components]);
   const visibleItems = useMemo(() => items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [items, query]);
   const visibleIngredients = useMemo(() => dishMenu.allItems.filter((item) => item.name.toLowerCase().includes(ingredientQuery.toLowerCase())), [dishMenu.allItems, ingredientQuery]);
+  const selectedMenuDay = useMemo(() => menus.find((day) => day.date === menuDate), [menuDate, menus]);
   const enrichItem = async (item: FoodItem) => {
     if (item.nutrition) return item;
     try { return { ...item, nutrition: await getNutrition(item.detailOid) }; } catch { return item; }
@@ -399,9 +417,7 @@ function Build() {
     setForceRefresh(true);
     try {
       const list = await getMenus(unitId, true);
-      setMenus(list);
-      setMenuOid('');
-      window.setTimeout(() => setMenuOid(list[0]?.menuOid ?? ''), 0);
+      selectDefaultMenuDay(list);
     } catch {
       setError('We could not refresh this menu. Please try again shortly.');
       setItemsLoading(false);
@@ -425,7 +441,7 @@ function Build() {
     {saved && <div className="mb-5 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-800" data-testid="status-meal-saved"><span className="flex items-center gap-2"><Check size={17} /> {editEntryId ? 'Meal updated in your day.' : 'Meal added to your day.'}</span><Link href="/" className="underline">View log</Link></div>}
     <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
       <div className="min-w-0">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row"><select value={unitId} onChange={(event) => setUnitId(event.target.value)} className="h-12 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-bold" data-testid="select-dining-hall">{units.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select><select value={menuOid} onChange={(event) => setMenuOid(event.target.value)} className="h-12 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-bold" data-testid="select-menu">{menus.map((menu) => <option key={menu.menuOid} value={menu.menuOid}>{menu.name}</option>)}</select><button onClick={refreshMenu} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 text-sm font-bold text-primary hover:bg-secondary disabled:opacity-50" disabled={itemsLoading} data-testid="button-refresh-menu"><RefreshCw size={16} className={itemsLoading ? 'animate-spin' : ''} /> Refresh</button></div>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row"><select value={unitId} onChange={(event) => setUnitId(event.target.value)} className="h-12 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-bold" data-testid="select-dining-hall">{units.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select>{selectedMenuDay?.direct ? <div className="flex h-12 items-center rounded-xl border border-border bg-muted/40 px-4 text-sm font-bold text-muted-foreground">Current menu</div> : <>{menus.length > 1 && <select value={menuDate} onChange={(event) => { const nextDay = menus.find((day) => day.date === event.target.value); setMenuDate(nextDay?.date ?? ''); setMenuOid(nextDay?.periods[0]?.menuOid ?? ''); }} className="h-12 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-bold" data-testid="select-menu-date">{menus.map((day) => <option key={day.date} value={day.date}>{day.label}</option>)}</select>}{(selectedMenuDay?.periods.length ?? 0) > 1 && <select value={menuOid} onChange={(event) => setMenuOid(event.target.value)} className="h-12 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-bold" data-testid="select-menu">{selectedMenuDay?.periods.map((period) => <option key={period.menuOid} value={period.menuOid}>{period.name}</option>)}</select>}</>}<button onClick={refreshMenu} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 text-sm font-bold text-primary hover:bg-secondary disabled:opacity-50" disabled={itemsLoading} data-testid="button-refresh-menu"><RefreshCw size={16} className={itemsLoading ? 'animate-spin' : ''} /> Refresh</button></div>
         <div className="relative mb-5"><Search className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search today’s menu" className="h-12 w-full rounded-xl border border-border bg-card pl-11 pr-4 text-sm outline-none focus:border-primary" data-testid="input-search-menu" /></div>
         {error && <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-destructive"><CircleAlert size={15} />{error}</p>}
          {itemsLoading ? <LoadingState label="Loading menu" /> : selectedDish ? <div className="space-y-4">

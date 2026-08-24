@@ -1,6 +1,8 @@
 const API_BASE = 'https://duke-nutrition-api.fly.dev';
 
 export type Unit = { id: string | number; name: string };
+export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
+export type MenuDay = { date: string; label: string; periods: MenuPeriod[]; direct?: boolean };
 export type Nutrition = { calories: number | null; proteinG: number | null; totalFatG: number | null; totalCarbG: number | null; serving?: string; [key: string]: unknown };
 export type FoodItem = {
   detailOid: string;
@@ -92,17 +94,39 @@ async function requestMenuData<T>(path: string, refresh = false): Promise<T> {
 }
 
 export async function getUnits(): Promise<Unit[]> {
-  const payload: any = await request('/units');
+  const payload: any = await request('/units', { cache: 'no-store' });
   return asArray(payload).map((unit) => ({ id: unit.id ?? unit.unitId ?? unit.unit_id, name: unit.name ?? unit.unitName ?? String(unit.id) }));
 }
 
-export async function getMenus(unitId: string | number, refresh = false): Promise<any[]> {
+const dateKey = (value: unknown) => {
+  const raw = String(value ?? '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? raw || 'current' : parsed.toISOString().slice(0, 10);
+};
+
+export async function getMenus(unitId: string | number, refresh = false): Promise<MenuDay[]> {
   const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
-  const periods = asArray(payload?.periods ?? payload);
+  const periods = Array.isArray(payload?.periods) ? payload.periods : [];
   if (periods.length) {
-    return periods.map((period: any) => ({ ...period, menuOid: String(period.menuOid ?? period.menu_oid ?? period.oid ?? period.id ?? ''), name: period.name ?? period.menuName ?? period.label ?? 'Today’s menu' }));
+    const grouped = new Map<string, MenuDay>();
+    periods.forEach((period: any) => {
+      const date = dateKey(period?.date);
+      const group = grouped.get(date) ?? { date, label: String(period?.date ?? 'Current menu'), periods: [] };
+      group.periods.push({
+        ...period,
+        menuOid: String(period?.menuOid ?? period?.menu_oid ?? period?.oid ?? period?.id ?? ''),
+        name: String(period?.name ?? period?.menuName ?? period?.label ?? 'Meal period'),
+        date,
+      });
+      grouped.set(date, group);
+    });
+    return [...grouped.values()].sort((a, b) => a.date.localeCompare(b.date));
   }
-  return [{ menuOid: `direct-${unitId}`, name: 'Current menu', direct: true }];
+  if (payload && Object.prototype.hasOwnProperty.call(payload, 'directItems')) {
+    return [{ date: 'direct', label: 'Current menu', direct: true, periods: [{ menuOid: `direct-${unitId}`, name: 'Current menu', date: 'direct', direct: true }] }];
+  }
+  return [];
 }
 
 export async function getDirectItems(unitId: string | number, refresh = false): Promise<FoodItem[]> {
