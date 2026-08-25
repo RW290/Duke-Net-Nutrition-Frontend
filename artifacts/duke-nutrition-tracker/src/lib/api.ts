@@ -3,7 +3,21 @@ const API_BASE = 'https://duke-nutrition-api.fly.dev';
 export type Unit = { id: string | number; name: string };
 export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
 export type MenuDay = { date: string; label: string; periods: MenuPeriod[]; direct?: boolean };
-export type Nutrition = { calories: number | null; proteinG: number | null; totalFatG: number | null; totalCarbG: number | null; serving?: string; [key: string]: unknown };
+export type DataWarning = {
+  message: string;
+  suggestedQuantity?: number;
+  [key: string]: unknown;
+};
+export type Nutrition = {
+  calories: number | null;
+  proteinG: number | null;
+  totalFatG: number | null;
+  totalCarbG: number | null;
+  serving?: string;
+  dataWarning?: DataWarning;
+  dataWarnings?: DataWarning[];
+  [key: string]: unknown;
+};
 export type FoodItem = {
   detailOid: string;
   name: string;
@@ -12,6 +26,7 @@ export type FoodItem = {
   menuOid?: string;
   unitId?: string | number;
   nutrition?: Nutrition;
+  dataWarning?: DataWarning;
   [key: string]: unknown;
 };
 export type DishSection = {
@@ -36,9 +51,17 @@ export type MealComponent = {
   proteinG?: number;
   totalFatG?: number;
   totalCarbG?: number;
+  dataWarning?: DataWarning;
   [key: string]: unknown;
 };
-export type MealTotals = { calories: number | null; proteinG: number | null; totalFatG: number | null; totalCarbG: number | null; incomplete?: string[] };
+export type MealTotals = {
+  calories: number | null;
+  proteinG: number | null;
+  totalFatG: number | null;
+  totalCarbG: number | null;
+  incomplete?: string[];
+  dataWarnings?: DataWarning[];
+};
 export type MealComputation = { totals: MealTotals; components: Record<string, Nutrition> };
 export type LogEntry = { id?: string | number; entryId?: string | number; label?: string; timestamp?: string; components?: MealComponent[]; total?: MealTotals; [key: string]: unknown };
 export type DayLog = { date: string; entries: LogEntry[]; dayTotal: MealTotals };
@@ -58,8 +81,16 @@ const num = (value: unknown, fallback = 0) => {
   return Number.isFinite(result) ? result : fallback;
 };
 const macro = (value: unknown) => value == null ? null : num(value);
+const normalizeWarning = (value: any): DataWarning | undefined => {
+  if (!value) return undefined;
+  if (typeof value === 'string') return { message: value };
+  if (typeof value !== 'object') return undefined;
+  return { ...value, message: String(value.message ?? value.warning ?? 'Nutrition data may be inaccurate.') };
+};
 const normalizeNutrition = (value: any): Nutrition => {
   const source = value?.nutrition ?? value?.nutrients ?? value?.totalNutrition ?? value?.totals ?? value?.total ?? value?.dayTotal ?? value?.data ?? value ?? {};
+  const dataWarning = normalizeWarning(value?.dataWarning ?? source?.dataWarning);
+  const rawDataWarnings = value?.dataWarnings ?? source?.dataWarnings;
   return {
     ...source,
     calories: macro(source.calories ?? source.cal ?? source.energy),
@@ -67,18 +98,24 @@ const normalizeNutrition = (value: any): Nutrition => {
     totalFatG: macro(source.totalFatG ?? source.fatG ?? source.totalFat ?? source.fat),
     totalCarbG: macro(source.totalCarbG ?? source.carbsG ?? source.carbohydrates ?? source.carbs),
     serving: source.serving ?? source.servingSize ?? source.portion,
+    ...(dataWarning ? { dataWarning } : {}),
+    ...(Array.isArray(rawDataWarnings) ? { dataWarnings: rawDataWarnings.map(normalizeWarning).filter(Boolean) as DataWarning[] } : {}),
   };
 };
-const normalizeItem = (item: any, fallbackMenu?: string, fallbackUnit?: string | number): FoodItem => ({
-  ...item,
-  detailOid: String(item?.detailOid ?? item?.detail_oid ?? item?.oid ?? item?.id ?? ''),
-  name: String(item?.name ?? item?.itemName ?? item?.title ?? 'Unnamed item'),
-  category: item?.category ?? item?.categoryName,
-  station: item?.station ?? item?.stationName,
-  menuOid: item?.menuOid ?? item?.menu_oid ?? fallbackMenu,
-  unitId: item?.unitId ?? item?.unit_id ?? fallbackUnit,
-  nutrition: item?.nutrition ? normalizeNutrition(item.nutrition) : undefined,
-});
+const normalizeItem = (item: any, fallbackMenu?: string, fallbackUnit?: string | number): FoodItem => {
+  const dataWarning = normalizeWarning(item?.dataWarning ?? item?.nutrition?.dataWarning);
+  return {
+    ...item,
+    detailOid: String(item?.detailOid ?? item?.detail_oid ?? item?.oid ?? item?.id ?? ''),
+    name: String(item?.name ?? item?.itemName ?? item?.title ?? 'Unnamed item'),
+    category: item?.category ?? item?.categoryName,
+    station: item?.station ?? item?.stationName,
+    menuOid: item?.menuOid ?? item?.menu_oid ?? fallbackMenu,
+    unitId: item?.unitId ?? item?.unit_id ?? fallbackUnit,
+    nutrition: item?.nutrition ? normalizeNutrition({ ...item.nutrition, ...(dataWarning ? { dataWarning } : {}) }) : undefined,
+    ...(dataWarning ? { dataWarning } : {}),
+  };
+};
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -220,10 +257,15 @@ export async function getLog(date: string): Promise<DayLog> {
     entries: entries.map((entry: any) => ({
       ...entry,
       id: entry.id ?? entry.entryId ?? entry.entry_id ?? entry.logId ?? entry.log_id ?? entry.uuid,
-      components: asArray(entry.components ?? entry.items).map((component: any) => ({
-        ...component,
-        name: component.name ?? component.itemName ?? component.manualName ?? component.detailOid ?? 'Unnamed item',
-      })),
+      components: asArray(entry.components ?? entry.items).map((component: any) => {
+        const dataWarning = normalizeWarning(component.dataWarning ?? component.nutrition?.dataWarning);
+        return {
+          ...component,
+          name: component.name ?? component.itemName ?? component.manualName ?? component.detailOid ?? 'Unnamed item',
+          ...(dataWarning ? { dataWarning } : {}),
+          ...(component.nutrition ? { nutrition: normalizeNutrition(component.nutrition) } : {}),
+        };
+      }),
       total: normalizeNutrition(entry.total ?? entry.totals ?? entry.nutrition ?? entry),
     })),
     dayTotal,

@@ -8,7 +8,7 @@ import {
   computeMeal, deleteLogEntry, getDirectItems, getLog, getMenuDishes,
   getMenuItems, getMenus, getNutrition, getUnitDishes, getUnits, logMeal,
   lookupFood, type DayLog,
-  type Dish, type DishMenu, type FoodItem, type LogEntry, type MealComponent, type MealTotals, type MenuDay, type Unit,
+  type DataWarning, type Dish, type DishMenu, type FoodItem, type LogEntry, type MealComponent, type MealTotals, type MenuDay, type Unit,
 } from '@/lib/api';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -27,6 +27,21 @@ const shortDate = (value: string) => {
 const blankTotals: MealTotals = { calories: 0, proteinG: 0, totalFatG: 0, totalCarbG: 0 };
 const totalNumber = (v: unknown) => Number.isFinite(Number(v)) ? Number(v) : 0;
 const displayNum = (v: unknown) => v == null ? '—' : Math.round(totalNumber(v));
+const componentKey = (item: MealComponent) => item.detailOid ?? `manual:${item.name}`;
+const warningSuggestedQuantity = (warning?: DataWarning) => {
+  const quantity = Number(warning?.suggestedQuantity);
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : undefined;
+};
+const formatQuantity = (quantity: number) => quantity < 0.01 ? quantity.toPrecision(4).replace(/0+$/, '').replace(/\.$/, '') : String(quantity);
+const warningComponentMatch = (warning: DataWarning, item: MealComponent) => {
+  const warningDetailOid = warning.detailOid ?? warning.detail_oid;
+  const warningName = String(warning.itemName ?? warning.item_name ?? warning.name ?? '').trim().toLowerCase();
+  return (warningDetailOid != null && String(warningDetailOid) === String(item.detailOid))
+    || Boolean(warningName && warningName === item.name.trim().toLowerCase());
+};
+const componentDataWarning = (item: MealComponent, computed?: DataWarning) => computed ?? item.dataWarning ?? item.nutrition?.dataWarning;
+
+type WarningTarget = { key: string; warning: DataWarning; component?: MealComponent };
 
 function AppShell({ children }: { children: ReactNode }) {
   const [location] = useLocation();
@@ -76,6 +91,41 @@ function SectionHeading({ eyebrow, title, detail }: { eyebrow: string; title: st
       <h1 className="font-display text-3xl font-bold tracking-[-.045em] sm:text-4xl">{title}</h1>
       {detail && <p className="max-w-sm text-sm leading-6 text-muted-foreground sm:text-right">{detail}</p>}
     </div>
+  </div>;
+}
+
+function NutritionWarningNotice({ target, confirmed = false, onApply, quantity, onQuantityChange, onAcknowledge }: {
+  target: WarningTarget;
+  confirmed?: boolean;
+  onApply?: (quantity: number) => void;
+  quantity?: number;
+  onQuantityChange?: (quantity: number) => void;
+  onAcknowledge?: () => void;
+}) {
+  const suggestedQuantity = warningSuggestedQuantity(target.warning);
+  const [manualQuantity, setManualQuantity] = useState(quantity == null ? '' : String(quantity));
+  useEffect(() => {
+    setManualQuantity(quantity == null ? '' : String(quantity));
+  }, [quantity]);
+  return <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" data-testid={`nutrition-warning-${target.key}`}>
+    <div className="flex items-start gap-2"><CircleAlert className="mt-0.5 shrink-0 text-amber-700" size={16} /><div className="min-w-0">
+      <p className="font-bold">Nutrition data needs a quantity check</p>
+      <p className="mt-1 leading-5">{target.warning.message}</p>
+      {suggestedQuantity && target.component && onApply ? <button type="button" onClick={() => onApply(suggestedQuantity)} className="mt-3 rounded-lg bg-amber-800 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-amber-900" data-testid={`button-apply-suggested-quantity-${target.key}`}>
+        Use suggested quantity ×{formatQuantity(suggestedQuantity)}
+      </button> : null}
+      {target.component && onQuantityChange && typeof quantity === 'number' ? <label className="mt-3 block text-xs font-bold text-amber-950">
+        Or enter a quantity by hand
+        <input type="number" min="0.000001" step="0.000001" value={manualQuantity} onChange={(event) => {
+          const nextValue = event.target.value;
+          setManualQuantity(nextValue);
+          const nextQuantity = Number(nextValue);
+          if (nextValue.trim() && Number.isFinite(nextQuantity) && nextQuantity > 0) onQuantityChange(nextQuantity);
+        }} className="mt-1 block h-9 w-full rounded-lg border border-amber-300 bg-white px-2 text-sm font-bold text-amber-950 outline-none focus:border-amber-700" aria-label={`Warning quantity for ${target.component.name}`} data-testid={`input-warning-quantity-${target.key}`} />
+      </label> : null}
+      {!target.component && onAcknowledge ? <button type="button" onClick={onAcknowledge} className="mt-3 rounded-lg border border-amber-400 bg-white px-2.5 py-1.5 text-xs font-bold text-amber-950 transition hover:bg-amber-100" data-testid={`button-acknowledge-warning-${target.key}`}>I understand — log the total as shown</button> : null}
+      <p className="mt-2 text-xs leading-4 text-amber-900">{confirmed ? target.component ? 'Quantity confirmed. The warning remains visible so you can review it.' : 'Warning acknowledged. The warning remains visible so you can review it.' : target.component ? 'Choose the suggested quantity or adjust the serving quantity by hand before logging.' : 'This warning could not be tied to one ingredient. Acknowledge it to explicitly log the server total as shown.'}</p>
+    </div></div>
   </div>;
 }
 
@@ -171,15 +221,18 @@ function Home() {
 }
 
 function ItemRow({ item, onAdd, selected }: { item: FoodItem; onAdd: (item: FoodItem) => void; selected?: boolean }) {
+  const warning = item.dataWarning ?? item.nutrition?.dataWarning;
   return <button onClick={() => onAdd(item)} className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-card p-4 text-left transition hover:-translate-y-0.5 hover:border-primary/40 ${selected ? 'border-primary bg-secondary/40' : 'border-border'}`} data-testid={`button-add-item-${item.detailOid}`}>
-    <div className="min-w-0"><p className="truncate font-bold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.station || item.category || 'Dining selection'}{item.nutrition?.calories ? ` · ${displayNum(item.nutrition.calories)} kcal` : ''}</p></div><span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${selected ? 'bg-primary text-primary-foreground' : 'bg-secondary text-primary'}`}>{selected ? <Check size={16} /> : <Plus size={17} />}</span>
+    <div className="min-w-0"><p className="truncate font-bold">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.station || item.category || 'Dining selection'}{item.nutrition?.calories ? ` · ${displayNum(item.nutrition.calories)} kcal` : ''}</p>{warning ? <p className="mt-2 text-xs font-bold text-amber-800">Nutrition warning — review quantity after adding.</p> : null}</div><span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${selected ? 'bg-primary text-primary-foreground' : 'bg-secondary text-primary'}`}>{selected ? <Check size={16} /> : <Plus size={17} />}</span>
   </button>;
 }
 
-function QuantityControls({ item, quantity, onChange }: { item: FoodItem; quantity: number; onChange: (quantity: number) => void }) {
+function QuantityControls({ item, quantity, onChange, review = false }: { item: FoodItem; quantity: number; onChange: (quantity: number) => void; review?: boolean }) {
+  const testIdPrefix = review ? 'review-' : '';
+  const labelPrefix = review ? 'Review ' : '';
   return <div className="mt-2 flex flex-wrap items-center gap-1.5">
-    {[0.5, 1, 1.5, 2].map((value) => <button key={value} onClick={() => onChange(value)} className={`rounded-md px-2 py-1 text-[10px] font-bold ${quantity === value ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-secondary hover:text-primary'}`} data-testid={`button-quick-quantity-${item.detailOid}-${value}`}>{value === 0.5 ? '½' : value === 1.5 ? '1½' : value}</button>)}
-    <input type="number" min="0.01" step="0.01" value={quantity} onChange={(event) => onChange(Number(event.target.value))} className="h-7 w-14 rounded-md border border-border bg-card px-1 text-center text-[11px] font-bold outline-none focus:border-primary" aria-label={`Serving quantity for ${item.name}`} data-testid={`input-quantity-${item.detailOid}`} />
+    {[0.5, 1, 1.5, 2].map((value) => <button key={value} onClick={() => onChange(value)} className={`rounded-md px-2 py-1 text-[10px] font-bold ${quantity === value ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-secondary hover:text-primary'}`} data-testid={`button-${testIdPrefix}quick-quantity-${item.detailOid}-${value}`}>{value === 0.5 ? '½' : value === 1.5 ? '1½' : value}</button>)}
+    <input type="number" min="0.000001" step="0.000001" value={quantity} onChange={(event) => onChange(Number(event.target.value))} className="h-7 w-16 rounded-md border border-border bg-card px-1 text-center text-[11px] font-bold outline-none focus:border-primary" aria-label={`${labelPrefix}serving quantity for ${item.name}`} data-testid={`input-${testIdPrefix}quantity-${item.detailOid}`} />
   </div>;
 }
 
@@ -207,6 +260,7 @@ function Build() {
   const [scaledMacros, setScaledMacros] = useState<Record<string, any>>({});
   const [totals, setTotals] = useState<MealTotals>(blankTotals);
   const [totalsPending, setTotalsPending] = useState(false);
+  const [warningDecisions, setWarningDecisions] = useState<Record<string, number>>({});
   const [query, setQuery] = useState('');
   const [ingredientQuery, setIngredientQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -221,6 +275,8 @@ function Build() {
   });
   const restoredDraftKey = useRef<string | null>(null);
   const hydratedEdit = useRef<string | null>(null);
+  const plateIsActive = useRef(false);
+  const mealComputeRequest = useRef(0);
   const selectDefaultMenuDay = (days: MenuDay[]) => {
     const selectedDay = days.find((day) => day.date === today()) ?? days[0];
     setMenus(days);
@@ -253,7 +309,7 @@ function Build() {
       if (availableUnit ?? list[0]) setUnitId(String((availableUnit ?? list[0]).id));
     }).catch(() => setError('Dining halls are taking a moment to answer.')).finally(() => setLoading(false));
   }, []);
-  useEffect(() => { if (!unitId) return; setError(''); setItems([]); setDishMenu({ dishes: [], standalone: [], allItems: [] }); setSelectedDish(null); setComponents([]); setMenus([]); setMenuDate(''); setMenuOid(''); getMenus(unitId).then(selectDefaultMenuDay).catch(() => setError('Menus are not available right now.')); }, [unitId]);
+  useEffect(() => { if (!unitId) return; plateIsActive.current = false; setError(''); setItems([]); setDishMenu({ dishes: [], standalone: [], allItems: [] }); setSelectedDish(null); setComponents([]); setWarningDecisions({}); setMenus([]); setMenuDate(''); setMenuOid(''); getMenus(unitId).then(selectDefaultMenuDay).catch(() => setError('Menus are not available right now.')); }, [unitId]);
   useEffect(() => {
     if (!menuOid || !unitId) return;
     const selectedDay = menus.find((day) => day.date === menuDate);
@@ -283,7 +339,7 @@ function Build() {
   useEffect(() => {
     if (editEntryId || !unitId || !menuOid || !dishMenu.allItems.length) return;
     const key = `${unitId}:${menuOid}`;
-    if (restoredDraftKey.current === key) return;
+    if (restoredDraftKey.current === key || plateIsActive.current) return;
     restoredDraftKey.current = key;
     try {
       const draft = JSON.parse(localStorage.getItem('blue-plate-draft') ?? 'null');
@@ -294,7 +350,9 @@ function Build() {
         return item ? [{ ...item, quantity: Number(savedItem.quantity) || 1 }] : [];
       });
       if (restored.length) {
+        plateIsActive.current = true;
         setComponents(restored);
+        setWarningDecisions({});
         const dish = dishMenu.dishes.find((entry) => entry.dishName === draft.selectedDish);
         if (dish) setSelectedDish(dish);
         if (typeof draft.activePreset === 'string') setActivePreset(draft.activePreset);
@@ -312,7 +370,9 @@ function Build() {
       if (liveItem) return { ...liveItem, quantity: component.quantity };
       return { ...component, detailOid: undefined, manualName: component.manualName ?? component.name, name: component.name };
     });
+    plateIsActive.current = true;
     setComponents(restored);
+    setWarningDecisions({});
     const [dishName, presetName] = (editEntry.label ?? '').split(' · ');
     const dish = dishMenu.dishes.find((candidate) => candidate.dishName === dishName);
     if (dish) {
@@ -335,56 +395,112 @@ function Build() {
     }
   }, [activePreset, components, menuOid, selectedDish, unitId]);
   useEffect(() => {
+    const requestId = ++mealComputeRequest.current;
+    let cancelled = false;
     if (!components.length) {
       setTotals(blankTotals);
       setScaledMacros({});
       setTotalsPending(false);
-      return;
+      return () => { cancelled = true; };
     }
     setTotalsPending(true);
     const timer = window.setTimeout(() => {
       computeMeal(components).then((result) => {
+        if (cancelled || mealComputeRequest.current !== requestId) return;
         setTotals(result.totals);
         setScaledMacros(result.components);
       }).catch(() => {
         // The last confirmed server total remains visible if the service is briefly unavailable.
-      }).finally(() => setTotalsPending(false));
+      }).finally(() => {
+        if (!cancelled && mealComputeRequest.current === requestId) setTotalsPending(false);
+      });
     }, 300);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [components]);
   const visibleItems = useMemo(() => items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [items, query]);
   const visibleIngredients = useMemo(() => dishMenu.allItems.filter((item) => item.name.toLowerCase().includes(ingredientQuery.toLowerCase())), [dishMenu.allItems, ingredientQuery]);
   const selectedMenuDay = useMemo(() => menus.find((day) => day.date === menuDate), [menuDate, menus]);
+  const warningTargets = useMemo<WarningTarget[]>(() => {
+    const targets: WarningTarget[] = [];
+    const addTarget = (warning: DataWarning, component?: MealComponent) => {
+      const key = component ? componentKey(component) : `total:${String(warning.detailOid ?? warning.detail_oid ?? warning.itemName ?? warning.item_name ?? warning.message)}`;
+      if (!targets.some((target) => target.key === key)) targets.push({ key, warning, component });
+    };
+    components.forEach((component) => {
+      const warning = componentDataWarning(component, scaledMacros[componentKey(component)]?.dataWarning);
+      if (warning) addTarget(warning, component);
+    });
+    totals.dataWarnings?.forEach((warning) => {
+      const component = components.find((item) => warningComponentMatch(warning, item)) ?? (components.length === 1 ? components[0] : undefined);
+      addTarget(warning, component);
+    });
+    return targets;
+  }, [components, scaledMacros, totals.dataWarnings]);
+  const unresolvedWarnings = warningTargets.filter((target) => warningDecisions[target.key] == null);
   const enrichItem = async (item: FoodItem) => {
     if (item.nutrition) return item;
     try { return { ...item, nutrition: await getNutrition(item.detailOid) }; } catch { return item; }
   };
-  const add = async (item: FoodItem) => {
-    const enriched = await enrichItem(item);
+  const add = (item: FoodItem) => {
+    plateIsActive.current = true;
     setComponents((current) => {
       const existing = current.find((component) => component.detailOid === item.detailOid);
-      if (existing) return current.map((component) => component.detailOid === item.detailOid ? { ...component, quantity: component.quantity + 1 } : component);
-      return [...current, { ...enriched, quantity: 1 }];
+      if (existing) {
+        setWarningDecisions((currentDecisions) => ({ ...currentDecisions, [componentKey(existing)]: existing.quantity + 1 }));
+        return current.map((component) => component.detailOid === item.detailOid ? { ...component, quantity: component.quantity + 1 } : component);
+      }
+      return [...current, { ...item, quantity: 1 }];
     });
+    if (!item.nutrition) {
+      void getNutrition(item.detailOid).then((nutrition) => {
+        setComponents((current) => current.map((component) => component.detailOid === item.detailOid
+          ? { ...component, nutrition, ...(nutrition.dataWarning ? { dataWarning: nutrition.dataWarning } : {}) }
+          : component));
+      }).catch(() => {
+        // Meal computation still provides live nutrition when item-detail enrichment is unavailable.
+      });
+    }
   };
   const toggleDishItem = async (item: FoodItem) => {
     if (components.some((component) => component.detailOid === item.detailOid)) {
       setComponents((current) => current.filter((component) => component.detailOid !== item.detailOid));
+      setWarningDecisions((current) => {
+        const { [item.detailOid]: _removed, ...remaining } = current;
+        return remaining;
+      });
     } else await add(item);
   };
   const updateQuantity = (componentKey: string, quantity: number) => {
+    plateIsActive.current = true;
     const matches = (item: MealComponent) => (item.detailOid ?? `manual:${item.name}`) === componentKey;
+    setWarningDecisions((current) => {
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        const { [componentKey]: _removed, ...remaining } = current;
+        return remaining;
+      }
+      return { ...current, [componentKey]: quantity };
+    });
     if (!Number.isFinite(quantity) || quantity <= 0) {
       setComponents((current) => current.filter((item) => !matches(item)));
       return;
     }
-    setComponents((current) => current.map((item) => matches(item) ? { ...item, quantity: Number(quantity.toFixed(2)) } : item));
+    setComponents((current) => current.map((item) => matches(item) ? { ...item, quantity: Number(quantity.toFixed(6)) } : item));
   };
   const removeComponent = (component: MealComponent) => {
+    plateIsActive.current = true;
     setComponents((current) => current.filter((item) => item !== component));
+    setWarningDecisions((current) => {
+      const { [componentKey(component)]: _removed, ...remaining } = current;
+      return remaining;
+    });
   };
   const clearAllComponents = () => {
+    plateIsActive.current = true;
     setComponents([]);
+    setWarningDecisions({});
     setSelectedDish(null);
     setActivePreset('');
     setSaved(false);
@@ -393,19 +509,21 @@ function Build() {
   const baseSections = (dish: Dish) => dish.sections.filter((section) => (section.role ?? section.header ?? '').toLowerCase().includes('base'));
   const presetSections = (dish: Dish) => dish.sections.filter((section) => !baseSections(dish).includes(section));
   const setAsServed = async (dish: Dish, presetName: string) => {
+    plateIsActive.current = true;
     const defaults = [
       ...baseSections(dish).flatMap((section) => section.selectionHint === 'pick_one' ? section.items.slice(0, 1) : section.items),
       ...presetSections(dish).filter((section) => (section.role ?? section.header) === presetName).flatMap((section) => section.items),
     ];
     const enriched = await Promise.all(defaults.map(enrichItem));
     setComponents(enriched.map((item) => ({ ...item, quantity: 1 })));
+    setWarningDecisions({});
   };
   const openDish = async (dish: Dish) => {
-    setSelectedDish(dish);
     const firstPreset = presetSections(dish)[0];
     const presetName = firstPreset?.role ?? firstPreset?.header ?? '';
     setActivePreset(presetName);
     await setAsServed(dish, presetName);
+    setSelectedDish(dish);
   };
   const refreshMenu = async () => {
     if (!unitId || itemsLoading) return;
@@ -425,7 +543,7 @@ function Build() {
     }
   };
   const save = async () => {
-    if (!components.length) return;
+    if (!components.length || totalsPending || unresolvedWarnings.length) return;
     const label = selectedDish ? `${selectedDish.dishName}${activePreset ? ` · ${activePreset}` : ''}` : editEntry?.label ?? 'Duke dining meal';
     await logMeal(components, label, editEntry?.timestamp ?? new Date().toISOString());
     if (editEntryId) await deleteLogEntry(editEntryId);
@@ -450,12 +568,33 @@ function Build() {
            {presetSections(selectedDish).length > 1 && <div className="rounded-2xl border border-border bg-card p-4"><p className="text-xs font-bold uppercase tracking-[.14em] text-muted-foreground">Start as served</p><div className="mt-3 flex flex-wrap gap-2">{presetSections(selectedDish).map((section) => { const presetName = section.role ?? section.header ?? ''; return <button key={presetName} onClick={() => { setActivePreset(presetName); setAsServed(selectedDish, presetName); }} className={`rounded-xl px-3 py-2 text-sm font-bold ${activePreset === presetName ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground hover:bg-secondary'}`}>{presetName}</button>; })}</div><p className="mt-2 text-xs text-muted-foreground">Switching a preset restores its standard ingredients; you can then customize every item.</p></div>}
             {selectedDish.sections.map((section) => <section key={`${section.header}-${section.categoryId ?? ''}`} className="rounded-2xl border border-border bg-card p-4"><div className="mb-3 flex items-start justify-between gap-3"><div><h3 className="font-bold">{section.role || section.header}</h3><p className="text-xs text-muted-foreground">{section.header}{section.selectionHint === 'pick_one' ? ' · choose one' : ''}</p></div><span className="rounded-full bg-muted px-2 py-1 text-[10px] font-bold text-muted-foreground">{section.items.length} items</span></div><div className="max-h-[30rem] space-y-3 overflow-y-auto overscroll-contain pr-1">{section.items.map((item) => { const component = components.find((entry) => entry.detailOid === item.detailOid); const selected = Boolean(component); const scaled = scaledMacros[item.detailOid]; return <div key={item.detailOid} className={`rounded-xl border p-3 transition ${selected ? 'border-primary/30 bg-secondary/30' : 'border-border/70 bg-muted/20'}`}><button onClick={() => toggleDishItem(item)} className="flex w-full items-start justify-between gap-3 text-left"><div className={selected ? '' : 'opacity-60'}><p className={`font-semibold ${!selected ? 'line-through' : ''}`}>{item.name}</p><div className="mt-1 flex flex-wrap gap-1">{(item.allergens as string[] | undefined)?.map((allergen) => <span key={allergen} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">{allergen}</span>)}</div></div><span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${selected ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{selected ? <Check size={14} /> : <Plus size={15} />}</span></button>{selected && component && <><p className="mt-2 text-xs text-muted-foreground">{displayNum(scaled?.calories ?? item.nutrition?.calories)} kcal · {displayNum(scaled?.proteinG ?? item.nutrition?.proteinG)}g protein · {displayNum(scaled?.totalCarbG ?? item.nutrition?.totalCarbG)}g carbs · {displayNum(scaled?.totalFatG ?? item.nutrition?.totalFatG)}g fat</p><QuantityControls item={item} quantity={component.quantity} onChange={(quantity) => updateQuantity(item.detailOid, quantity)} /></>}</div>; })}</div></section>)}
             <div className="rounded-2xl border border-dashed border-border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">Add ingredient</p><p className="mt-1 text-xs text-muted-foreground">Search every section and dish from this hall.</p></div>{ingredientQuery && <span className="shrink-0 rounded-full bg-secondary px-2 py-1 text-[10px] font-bold text-primary">{visibleIngredients.length} matches</span>}</div><div className="relative mt-3"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={15} /><input value={ingredientQuery} onChange={(event) => setIngredientQuery(event.target.value)} placeholder="Search ingredients, e.g. salmon or broccoli" className="h-10 w-full rounded-xl border border-border bg-card pl-9 pr-3 text-sm outline-none focus:border-primary" data-testid="input-search-ingredients" /></div>{ingredientQuery && <div className="mt-3 max-h-80 space-y-2 overflow-y-auto overscroll-contain pr-1">{visibleIngredients.length ? visibleIngredients.map((item) => <ItemRow key={`add-${item.detailOid}`} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />) : <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">No hall ingredients match that search.</p>}</div>}</div>
-         </div> : dishMenu.dishes.length || dishMenu.standalone.length ? <div className="space-y-5">{dishMenu.dishes.length > 0 && <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-primary">Build a dish</p><div className="space-y-2">{dishMenu.dishes.filter((dish) => dish.dishName.toLowerCase().includes(query.toLowerCase())).map((dish) => <DishCard key={dish.dishName} dish={dish} onOpen={openDish} />)}</div></div>}{dishMenu.standalone.length > 0 && <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-primary">Standalone items</p><div className="space-y-2">{dishMenu.standalone.flatMap((category) => category.items).filter((item) => item.name.toLowerCase().includes(query.toLowerCase())).map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div></div>}</div> : visibleItems.length ? <div className="space-y-2">{visibleItems.map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div> : <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center"><Search className="mx-auto text-muted-foreground" size={24} /><p className="mt-3 font-bold">No menu items found</p><p className="mt-1 text-sm text-muted-foreground">Try another search or choose a different menu.</p></div>}
+         </div> : query.trim() ? (visibleItems.length ? <div className="space-y-2">{visibleItems.map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div> : <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center"><Search className="mx-auto text-muted-foreground" size={24} /><p className="mt-3 font-bold">No menu items found</p><p className="mt-1 text-sm text-muted-foreground">Try another search or choose a different menu.</p></div>) : dishMenu.dishes.length || dishMenu.standalone.length ? <div className="space-y-5">{dishMenu.dishes.length > 0 && <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-primary">Build a dish</p><div className="space-y-2">{dishMenu.dishes.map((dish) => <DishCard key={dish.dishName} dish={dish} onOpen={openDish} />)}</div></div>}{dishMenu.standalone.length > 0 && <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[.16em] text-primary">Standalone items</p><div className="space-y-2">{dishMenu.standalone.flatMap((category) => category.items).map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div></div>}</div> : visibleItems.length ? <div className="space-y-2">{visibleItems.map((item) => <ItemRow key={item.detailOid} item={item} selected={components.some((component) => component.detailOid === item.detailOid)} onAdd={add} />)}</div> : <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center"><Search className="mx-auto text-muted-foreground" size={24} /><p className="mt-3 font-bold">No menu items found</p><p className="mt-1 text-sm text-muted-foreground">Try another search or choose a different menu.</p></div>}
       </div>
       <aside className="h-fit rounded-[24px] border border-border bg-card p-5 lg:sticky lg:top-24">
          <div className="mb-5 flex items-start justify-between gap-3"><div><p className="text-[11px] font-bold uppercase tracking-[.16em] text-primary">Your plate</p><h2 className="mt-1 font-display text-2xl font-bold tracking-[-.04em]">Review meal</h2></div><div className="flex shrink-0 items-center gap-2"><span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-primary">{components.length} items</span>{components.length > 0 && <button onClick={clearAllComponents} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-destructive/25 px-2 text-xs font-bold text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2" data-testid="button-clear-plate" aria-label="Clear all items"><Trash2 size={13} /> Clear all</button>}</div></div>
-          {components.length ? <div className="mb-5 space-y-3">{components.map((item) => <div key={item.detailOid ?? item.name} className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{item.name}</p><p className="text-xs text-muted-foreground">{displayNum(scaledMacros[item.detailOid ?? '']?.calories ?? item.nutrition?.calories)} kcal at {item.quantity}×</p><QuantityControls item={item as FoodItem} quantity={item.quantity} onChange={(quantity) => updateQuantity(item.detailOid ?? `manual:${item.name}`, quantity)} /></div><button onClick={() => removeComponent(item)} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-destructive/25 px-2.5 text-xs font-bold text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2" data-testid={`button-remove-review-${item.detailOid ?? item.name}`} aria-label={`Remove ${item.name}`}><Trash2 size={14} /> Remove</button></div>)}</div> : <div className="mb-5 rounded-xl bg-muted/70 p-5 text-center text-sm text-muted-foreground">Tap a dish or item to start your plate.</div>}
-        {totalsPending && <p className="mb-2 text-xs font-semibold text-muted-foreground">Updating totals…</p>}<TotalsStrip totals={totals} compact /><button disabled={!components.length || editLoading} onClick={save} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40" data-testid="button-log-meal"><Check size={17} /> {editEntryId ? 'Update this meal' : 'Log this meal'}</button>
+          {components.length ? <div className="mb-5 space-y-3">{components.map((item) => {
+            const key = componentKey(item);
+            const warningTarget = warningTargets.find((target) => target.key === key);
+            const warning = componentDataWarning(item, scaledMacros[key]?.dataWarning) ?? warningTarget?.warning;
+            return <div key={key} className="space-y-2 border-b border-border pb-3 last:border-0 last:pb-0">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold">{item.name}</p>
+                  <p className="text-xs text-muted-foreground">{displayNum(scaledMacros[key]?.calories ?? item.nutrition?.calories)} kcal at {item.quantity}×</p>
+                  <QuantityControls item={item as FoodItem} quantity={item.quantity} onChange={(quantity) => updateQuantity(key, quantity)} review />
+                </div>
+                <button onClick={() => removeComponent(item)} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-destructive/25 px-2.5 text-xs font-bold text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2" data-testid={`button-remove-review-${key}`} aria-label={`Remove ${item.name}`}><Trash2 size={14} /> Remove</button>
+              </div>
+              {warning && warningTarget ? <NutritionWarningNotice target={warningTarget} confirmed={warningDecisions[key] != null} onApply={(quantity) => updateQuantity(key, quantity)} quantity={item.quantity} onQuantityChange={(quantity) => updateQuantity(key, quantity)} /> : null}
+            </div>;
+          })}</div> : <div className="mb-5 rounded-xl bg-muted/70 p-5 text-center text-sm text-muted-foreground">Tap a dish or item to start your plate.</div>}
+        {totalsPending && <p className="mb-2 text-xs font-semibold text-muted-foreground">Updating totals…</p>}
+        <TotalsStrip totals={totals} compact />
+        {warningTargets.length > 0 ? <div className="mt-3 space-y-2">
+          {warningTargets.filter((target) => !target.component).map((target) => <NutritionWarningNotice key={target.key} target={target} confirmed={warningDecisions[target.key] != null} onAcknowledge={() => setWarningDecisions((current) => ({ ...current, [target.key]: 1 }))} />)}
+          {unresolvedWarnings.length > 0 ? <p className="text-xs font-bold text-amber-800" data-testid="status-warning-log-blocked">Review the nutrition warnings and choose a quantity before logging.</p> : null}
+        </div> : null}
+        <button disabled={!components.length || editLoading || totalsPending || unresolvedWarnings.length > 0} onClick={save} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40" data-testid="button-log-meal"><Check size={17} /> {editEntryId ? 'Update this meal' : 'Log this meal'}</button>
       </aside>
     </div>
   </div>;

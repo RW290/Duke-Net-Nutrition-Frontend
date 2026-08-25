@@ -3,3 +3,4 @@
 - [Duke nutrition totals](duke-nutrition-totals.md) — meal compute totals arrive under totalNutrition and are the source of truth for live macros.
 - [Duke dish customization](duke-dish-customization.md) — build from structured dishes, but persist drafts by names and quantities rather than daily item identifiers.
 - [Duke unit rollover](duke-unit-rollover.md) — unit IDs and multi-day period envelopes are live, changeable menu metadata.
+- [Duke nutrition data warnings](duke-nutrition-data-warnings.md) — warnings require an explicit serving choice; never silently trust flagged nutrition totals.

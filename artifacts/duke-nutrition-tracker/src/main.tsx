@@ -7,7 +7,7 @@ import './index.css';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=2').catch(() => {
+    navigator.serviceWorker.register('/sw.js?v=3').catch(() => {
       // The application stays fully usable if service worker registration is unavailable.
     });
   });
