@@ -29,7 +29,7 @@ A phone-first PWA for browsing Duke dining menus, calculating macros, and loggin
 
 ## Architecture decisions
 
-- The frontend calls `https://duke-nutrition-api.fly.dev` directly; the workspace API server is not part of this product's runtime path.
+- The frontend calls the same-origin `/api` path. The published API artifact proxies the Duke-compatible routes to the configured Duke API upstream, so browser requests never depend on a hardcoded external host.
 - `detailOid` values are kept only in current React state and are never written to browser storage because the backend reissues them daily.
 - Menu and manual flows require a reviewable client state before POSTing to `/log`.
 

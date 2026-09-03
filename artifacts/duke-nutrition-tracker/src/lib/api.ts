@@ -1,4 +1,6 @@
-const API_BASE = 'https://duke-nutrition-api.fly.dev';
+// The web and API artifacts share the published Replit origin. Keeping this
+// relative also makes local preview requests follow the same /api route.
+const API_BASE = '/api';
 
 export type Unit = { id: string | number; name: string };
 export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
