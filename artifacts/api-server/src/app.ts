@@ -25,7 +25,23 @@ app.use(
     },
   }),
 );
-app.use(cors());
+const productionOrigin = "https://duke-nutrition-tracker.replit.app";
+const developmentOrigin = process.env["REPLIT_DEV_DOMAIN"]
+  ? `https://${process.env["REPLIT_DEV_DOMAIN"].replace(/^https?:\/\//, "")}`
+  : undefined;
+const allowedOrigin = (origin: string | undefined): boolean =>
+  !origin ||
+  origin === productionOrigin ||
+  origin === developmentOrigin;
+
+app.use(
+  cors({
+    credentials: true,
+    origin(origin, callback) {
+      callback(null, allowedOrigin(origin) ? origin ?? true : false);
+    },
+  }),
+);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

@@ -20,8 +20,10 @@ export type Nutrition = {
   dataWarnings?: DataWarning[];
   [key: string]: unknown;
 };
+// Opaque, expiring server token that binds a live CBORD item to its hall/menu context.
+export type ItemToken = string;
 export type FoodItem = {
-  detailOid: string;
+  detailOid: ItemToken;
   name: string;
   category?: string;
   station?: string;
@@ -42,7 +44,7 @@ export type Dish = { dishName: string; sections: DishSection[] };
 export type StandaloneCategory = { header: string; items: FoodItem[] };
 export type DishMenu = { dishes: Dish[]; standalone: StandaloneCategory[]; allItems: FoodItem[] };
 export type MealComponent = {
-  detailOid?: string;
+  detailOid?: ItemToken;
   name: string;
   quantity: number;
   manualName?: string;
@@ -216,11 +218,11 @@ function normalizeDishMenu(payload: any, menuOid?: string, unitId?: string | num
 }
 
 export async function getMenuItems(menuOid: string, unitId: string | number, refresh = false): Promise<FoodItem[]> {
-  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/items`, refresh);
+  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/items?unitId=${encodeURIComponent(unitId)}`, refresh);
   return flattenItems(payload, menuOid, unitId);
 }
 export async function getMenuDishes(menuOid: string, unitId: string | number, refresh = false): Promise<DishMenu> {
-  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/dishes`, refresh);
+  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/dishes?unitId=${encodeURIComponent(unitId)}`, refresh);
   return normalizeDishMenu(payload, menuOid, unitId);
 }
 export async function getUnitDishes(unitId: string | number, refresh = false): Promise<DishMenu> {

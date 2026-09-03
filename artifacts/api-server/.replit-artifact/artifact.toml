@@ -21,12 +21,11 @@ args = ["pnpm", "--filter", "@workspace/api-server", "run", "build"]
 NODE_ENV = "production"
 
 [services.production.run]
-args = ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+args = ["pnpm", "--filter", "@workspace/api-server", "run", "start"]
 
 [services.production.run.env]
-PYTHONPATH = "artifacts/api-server"
-DUKE_NUTRITION_DB = "/data/data.sqlite3"
 NODE_ENV = "production"
+PORT = "8080"
 
 [services.production.health.startup]
 path = "/api/health"
