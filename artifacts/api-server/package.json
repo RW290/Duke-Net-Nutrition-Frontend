@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
-    "build": "node ./build.mjs",
-    "start": "node --enable-source-maps ./dist/index.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "dev": "uvicorn app.main:app --host 0.0.0.0 --port 8080",
+    "build": "uv pip install --python \"$(command -v python)\" -r requirements.txt && python -m compileall -q app",
+    "start": "uvicorn app.main:app --host 0.0.0.0 --port 8080",
+    "typecheck": "python -m compileall -q app"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",
