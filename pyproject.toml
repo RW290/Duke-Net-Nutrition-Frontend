@@ -1,0 +1,12 @@
+[project]
+name = "repl-nix-workspace"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.13"
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "fastapi>=0.110",
+    "pytest>=8.0",
+    "requests>=2.31",
+    "uvicorn[standard]>=0.29",
+]
