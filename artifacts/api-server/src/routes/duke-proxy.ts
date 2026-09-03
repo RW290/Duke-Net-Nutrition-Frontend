@@ -1,9 +1,7 @@
 import { Router, type IRouter, type Request } from "express";
 
 const router: IRouter = Router();
-const upstreamBaseUrl = (
-  process.env["DUKE_API_BASE_URL"] ?? "https://duke-nutrition-api.fly.dev"
-).replace(/\/+$/, "");
+const upstreamBaseUrl = process.env["DUKE_API_BASE_URL"]?.replace(/\/+$/, "");
 
 const forwardedHeaders = (request: Request) => {
   const headers = new Headers();
@@ -20,6 +18,12 @@ const forwardedHeaders = (request: Request) => {
 };
 
 router.use(async (req, res): Promise<void> => {
+  if (!upstreamBaseUrl) {
+    req.log.error("Duke API upstream is not configured");
+    res.status(503).json({ error: "The Duke API backend is not configured." });
+    return;
+  }
+
   const target = new URL(req.url, `${upstreamBaseUrl}/`);
   const methodHasBody = !["GET", "HEAD"].includes(req.method);
   const body = methodHasBody
