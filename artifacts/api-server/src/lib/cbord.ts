@@ -16,6 +16,16 @@ export type MenuCategory = {
   items: MenuItem[];
 };
 export type MenuData = { categories: MenuCategory[] };
+export type DishSelectionHint = "pick_one" | "pick_any";
+export type MenuDishSection = {
+  role: string;
+  selectionHint: DishSelectionHint;
+  header: string;
+  categoryId: string;
+  items: MenuItem[];
+};
+export type MenuDish = { dishName: string; sections: MenuDishSection[] };
+export type DishMenuData = { dishes: MenuDish[]; standalone: MenuCategory[] };
 export type Nutrition = {
   name: string;
   servingSizeText: string;
@@ -246,6 +256,136 @@ const parseItems = (html: string): MenuData => {
     categories.set(categoryId, category);
   }
   return { categories: [...categories.values()].filter((category) => category.items.length) };
+};
+
+const normalizedHeader = (header: string): string =>
+  header.replace(/\s+/g, " ").trim();
+
+const roleFromChoice = (choice: string): string => {
+  const normalized = normalizedHeader(choice).toLowerCase();
+  if (normalized.includes("base")) return "Base";
+  if (normalized.includes("inside")) return "Inside";
+  if (normalized.includes("protein") || normalized.includes("fish")) {
+    return normalized.includes("fish") ? "Fish" : "Protein";
+  }
+  if (normalized.includes("vegetable")) return "Vegetables";
+  if (normalized.includes("topping")) return "Toppings";
+  if (normalized.includes("dressing")) return "Dressing";
+  if (normalized.includes("sauce")) return "Sauce";
+  return normalizedHeader(choice)
+    .replace(/\s*-\s*choose\b.*$/i, "")
+    .replace(/\s*choose\b.*$/i, "")
+    .trim() || "Ingredients";
+};
+
+type DishCategoryMatch = {
+  dishName: string;
+  role: string;
+};
+
+const dishCategoryMatch = (header: string): DishCategoryMatch | undefined => {
+  const normalized = normalizedHeader(header);
+
+  if (/^Every Day Poke Bowl\s*\(Base\b/i.test(normalized)) {
+    return { dishName: "Poke Bowl", role: "Base" };
+  }
+  const pokePreset = normalized.match(
+    /^(.+?)\s+Poke Bowl\s+Toppings and Sauces$/i,
+  );
+  if (pokePreset) {
+    return { dishName: "Poke Bowl", role: normalizedHeader(pokePreset[1]) };
+  }
+
+  if (/^Every Day Rice Bowl Base\b/i.test(normalized)) {
+    return { dishName: "Rice Bowl", role: "Base" };
+  }
+  const ricePreset = normalized.match(
+    /^(.+?)\s+Bowl\s+Toppings and Sauces?$/i,
+  );
+  if (ricePreset && !/\bPoke$/i.test(ricePreset[1])) {
+    return { dishName: "Rice Bowl", role: normalizedHeader(ricePreset[1]) };
+  }
+
+  const makeRiceBowl = normalized.match(
+    /^Make Your Own Rice Bowl\s*\(([^)]+)\)$/i,
+  );
+  if (makeRiceBowl) {
+    return {
+      dishName: "Make Your Own Rice Bowl",
+      role: roleFromChoice(makeRiceBowl[1]),
+    };
+  }
+
+  const sashimiBowl = normalized.match(/^Sashimi Bowl\s*\(([^)]+)\)$/i);
+  if (sashimiBowl) {
+    return {
+      dishName: "Sashimi Bowl",
+      role: roleFromChoice(sashimiBowl[1]),
+    };
+  }
+  if (/^Sashimi Bowl Dressing$/i.test(normalized)) {
+    return { dishName: "Sashimi Bowl", role: "Dressing" };
+  }
+
+  const makeRoll = normalized.match(/^Make Your Own Roll\s*\(([^)]+)\)$/i);
+  if (makeRoll) {
+    return {
+      dishName: "Make Your Own Roll",
+      role: roleFromChoice(makeRoll[1]),
+    };
+  }
+
+  if (/^Ramen\s*\(Base\)$/i.test(normalized)) {
+    return { dishName: "Ramen", role: "Base" };
+  }
+  if (/^Ramen\s*\(Toppings\)$/i.test(normalized)) {
+    return { dishName: "Ramen", role: "Toppings" };
+  }
+
+  if (/^Salmon & Tuna Tower\s*\(Choose Your Protein\)$/i.test(normalized)) {
+    return { dishName: "Salmon & Tuna Tower", role: "Protein" };
+  }
+  if (/^Salmon and Tuna Tower Toppings\b/i.test(normalized)) {
+    return { dishName: "Salmon & Tuna Tower", role: "Toppings" };
+  }
+
+  return undefined;
+};
+
+const selectionHintFor = (
+  header: string,
+  role: string,
+): DishSelectionHint =>
+  role === "Base" || /\bchoose one\b|\bchoose your protein\b/i.test(header)
+    ? "pick_one"
+    : "pick_any";
+
+export const groupMenuData = (menu: MenuData): DishMenuData => {
+  const dishes = new Map<string, MenuDish>();
+  const standalone: MenuCategory[] = [];
+
+  for (const category of menu.categories) {
+    const match = dishCategoryMatch(category.header);
+    if (!match) {
+      standalone.push(category);
+      continue;
+    }
+
+    const dish = dishes.get(match.dishName) ?? {
+      dishName: match.dishName,
+      sections: [],
+    };
+    dish.sections.push({
+      role: match.role,
+      selectionHint: selectionHintFor(category.header, match.role),
+      header: category.header,
+      categoryId: category.categoryId,
+      items: category.items,
+    });
+    dishes.set(match.dishName, dish);
+  }
+
+  return { dishes: [...dishes.values()], standalone };
 };
 
 const nutrient = (html: string, label: string): number | null => {

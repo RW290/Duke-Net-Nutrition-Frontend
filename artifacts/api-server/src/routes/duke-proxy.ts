@@ -8,6 +8,7 @@ import {
   getNutrition,
   getUnitMenu,
   getUnits,
+  groupMenuData,
   type MenuData,
   type Nutrition,
 } from "../lib/cbord";
@@ -107,13 +108,20 @@ const dishesFromMenu = (
   menu: MenuData,
   context: { unitId?: string; menuOid?: string },
 ) => {
-  const tokenized = tokenizedMenu(menu, context);
+  const grouped = groupMenuData(menu);
   return {
-  dishes: [],
-  standalone: tokenized.categories.map((category) => ({
-    header: category.header,
-    items: category.items,
-  })),
+    dishes: grouped.dishes.map((dish) => ({
+      ...dish,
+      sections: dish.sections.map((section) => ({
+        ...section,
+        items: tokenizedMenu({ categories: [{ ...section, items: section.items }] }, context)
+          .categories[0].items,
+      })),
+    })),
+    standalone: grouped.standalone.map((category) => ({
+      header: category.header,
+      items: tokenizedMenu({ categories: [category] }, context).categories[0].items,
+    })),
   };
 };
 

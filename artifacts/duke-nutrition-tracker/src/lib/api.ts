@@ -198,9 +198,9 @@ function flattenItems(payload: any, menuOid?: string, unitId?: string | number):
 function normalizeDishMenu(payload: any, menuOid?: string, unitId?: string | number): DishMenu {
   const normalizeSection = (section: any): DishSection => ({
     ...section,
-    role: section?.role ?? section?.name,
-    header: section?.header ?? section?.name ?? section?.role ?? 'Choose ingredients',
-    selectionHint: section?.selectionHint,
+    role: String(section?.role ?? section?.name ?? section?.header ?? 'Ingredients'),
+    header: String(section?.header ?? section?.name ?? section?.role ?? 'Choose ingredients'),
+    selectionHint: section?.selectionHint === 'pick_one' ? 'pick_one' : 'pick_any',
     categoryId: section?.categoryId ?? section?.category_id,
     items: asArray(section?.items ?? section).map((item) => normalizeItem(item, menuOid, unitId)).filter((item) => item.detailOid),
   });
