@@ -671,7 +671,7 @@ function NetIdField({ initialValue = '', buttonLabel, onSave }: { initialValue?:
   return <form onSubmit={submit} className="space-y-4">
     <label className="block">
       <span className="mb-2 block text-sm font-bold">Duke NetID</span>
-      <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value} onChange={(event) => { setValue(event.target.value); setError(''); }} placeholder="rw290" className="h-13 w-full rounded-xl border border-border bg-background px-4 text-base font-bold lowercase outline-none focus:border-primary" data-testid="input-netid" />
+      <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value} onChange={(event) => { setValue(event.target.value); setError(''); }} placeholder="abc123" className="h-13 w-full rounded-xl border border-border bg-background px-4 text-base font-bold lowercase outline-none focus:border-primary" data-testid="input-netid" />
     </label>
     {error && <p className="flex items-start gap-2 rounded-xl bg-destructive/5 p-3 text-sm font-semibold text-destructive" role="alert" data-testid="error-netid"><CircleAlert className="mt-0.5 shrink-0" size={15} />{error}</p>}
     <button type="submit" className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground" data-testid="button-save-netid">{buttonLabel}<ArrowRight size={15} /></button>
@@ -684,7 +684,7 @@ function NetIdSetup({ onContinue }: { onContinue: (netId: string) => void }) {
       <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary font-display text-xl font-bold text-primary-foreground">D</div>
       <p className="text-[11px] font-bold uppercase tracking-[.2em] text-primary">Set up your journal</p>
       <h1 className="mt-2 font-display text-3xl font-bold tracking-[-.045em]">What’s your Duke NetID?</h1>
-      <p className="mb-6 mt-3 text-sm leading-6 text-muted-foreground">Enter the short handle in your Duke email—for example, <strong className="text-foreground">rw290</strong> from rw290@duke.edu. This only keeps food logs separate; it does not verify identity.</p>
+      <p className="mb-6 mt-3 text-sm leading-6 text-muted-foreground">Enter the short handle in your Duke email—for example, <strong className="text-foreground">abc123</strong> from abc123@duke.edu. This only keeps food logs separate; it does not verify identity.</p>
       <NetIdField buttonLabel="Continue" onSave={onContinue} />
     </section>
   </main>;
