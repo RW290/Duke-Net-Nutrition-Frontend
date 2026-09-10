@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { Link, Route, Switch, useLocation } from 'wouter';
 import {
   ArrowLeft, ArrowRight, CalendarDays, Check, CircleAlert, Clock3,
-  Flame, Home as HomeIcon, Pencil, Plus, RefreshCw, Search, Trash2, Utensils,
+  Flame, Home as HomeIcon, Pencil, Plus, RefreshCw, Search, Settings2, Trash2, UserRound, Utensils,
 } from 'lucide-react';
 import {
   computeMeal, deleteLogEntry, getDirectItems, getLog, getMenuDishes,
   getMenuItems, getMenus, getNutrition, getUnitDishes, getUnits, logMeal,
-  lookupFood, type DayLog,
+  lookupFood, getApiErrorMessage, type DayLog,
   type DataWarning, type Dish, type DishMenu, type FoodItem, type LogEntry, type MealComponent, type MealTotals, type MenuDay, type Unit,
 } from '@/lib/api';
+import { getStoredNetId, normalizeNetId, saveNetId, validateNetId } from '@/lib/netid';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const calendarDate = (value: string) => {
@@ -43,12 +44,13 @@ const componentDataWarning = (item: MealComponent, computed?: DataWarning) => co
 
 type WarningTarget = { key: string; warning: DataWarning; component?: MealComponent };
 
-function AppShell({ children }: { children: ReactNode }) {
+function AppShell({ children, netId }: { children: ReactNode; netId: string }) {
   const [location] = useLocation();
   const nav = [
     { href: '/', label: 'Today', icon: HomeIcon },
     { href: '/build', label: 'Build', icon: Utensils },
     { href: '/manual', label: 'Manual', icon: Plus },
+    { href: '/settings', label: 'Settings', icon: Settings2 },
   ];
   return (
     <div className="min-h-[100dvh] bg-background text-foreground">
@@ -65,16 +67,17 @@ function AppShell({ children }: { children: ReactNode }) {
             <span className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-semibold text-muted-foreground">
               <span className="h-2 w-2 rounded-full bg-emerald-500" /> Live dining data
             </span>
+            <Link href="/settings" className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-bold text-primary" data-testid="link-settings-header">@{netId}</Link>
             <Link href="/manual" className="rounded-xl border border-border bg-card px-4 py-2 text-sm font-bold text-primary transition hover:-translate-y-0.5" data-testid="link-manual-header">Add food</Link>
           </div>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-5 pb-28 pt-7 sm:px-8 sm:pb-12 sm:pt-10">{children}</main>
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 px-3 pt-2 backdrop-blur-md sm:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-4">
+        <div className="mx-auto grid max-w-md grid-cols-4 place-items-center">
           {nav.map(({ href, label, icon: Icon }) => {
             const active = href === '/' ? location === '/' : location.startsWith(href);
-            return <Link key={href} href={href} className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition ${active ? 'text-primary' : 'text-muted-foreground'}`} data-testid={`link-nav-${label.toLowerCase()}`}>
+            return <Link key={href} href={href} className={`flex w-full flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-center text-[11px] font-bold transition ${active ? 'text-primary' : 'text-muted-foreground'}`} data-testid={`link-nav-${label.toLowerCase()}`}>
               <span className={`flex h-8 w-12 items-center justify-center rounded-xl ${active ? 'bg-secondary' : ''}`}><Icon size={19} strokeWidth={active ? 2.5 : 1.8} /></span>{label}
             </Link>;
           })}
@@ -160,13 +163,13 @@ function ErrorState({ onRetry, message = 'We could not reach the dining service.
   </div>;
 }
 
-function Home() {
+function Home({ netId }: { netId: string }) {
   const [date, setDate] = useState(today());
   const [log, setLog] = useState<DayLog | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const load = () => { setLoading(true); setError(false); getLog(date).then(setLog).catch(() => setError(true)).finally(() => setLoading(false)); };
-  useEffect(load, [date]);
+  const [error, setError] = useState('');
+  const load = () => { setLoading(true); setError(''); getLog(date).then(setLog).catch((cause) => setError(getApiErrorMessage(cause, 'We could not load this food log.'))).finally(() => setLoading(false)); };
+  useEffect(load, [date, netId]);
   const changeDate = (days: number) => {
     const next = new Date(`${date}T12:00:00`); next.setDate(next.getDate() + days); setDate(next.toISOString().slice(0, 10));
   };
@@ -174,18 +177,26 @@ function Home() {
     const id = entry.id ?? entry.entryId;
     if (id == null) return;
     if (!window.confirm('Remove this meal from your daily log?')) return;
-    await deleteLogEntry(id); load();
+    try {
+      await deleteLogEntry(id);
+      load();
+    } catch (cause) {
+      setError(getApiErrorMessage(cause, 'We could not remove that meal.'));
+    }
   };
   return <div className="page-in">
     <div className="mb-9 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
-      <SectionHeading eyebrow="Your food, in focus" title={date === today() ? 'Today at a glance' : prettyDate(date)} detail="A quiet place to keep track of what fuels your day." />
+      <div>
+        <SectionHeading eyebrow="Your food, in focus" title={date === today() ? 'Today at a glance' : prettyDate(date)} detail="A quiet place to keep track of what fuels your day." />
+        <Link href="/settings" className="-mt-3 inline-flex items-center gap-1.5 rounded-full bg-secondary px-3 py-1.5 text-xs font-bold text-primary" data-testid="link-active-netid"><UserRound size={13} /> Log for @{netId}</Link>
+      </div>
       <div className="flex items-center gap-1 rounded-2xl border border-border bg-card p-1.5 shadow-sm">
         <button onClick={() => changeDate(-1)} className="rounded-xl p-2 text-muted-foreground hover:bg-muted hover:text-foreground" data-testid="button-previous-day"><ArrowLeft size={16} /></button>
         <label className="relative flex items-center gap-2 px-2 text-sm font-bold"><CalendarDays size={16} className="text-primary" /><input type="date" value={date} onChange={(event) => { const nextDate = event.target.value; if (calendarDate(nextDate)) setDate(nextDate); }} className="absolute inset-0 cursor-pointer opacity-0" data-testid="input-log-date" /><span>{shortDate(date)}</span></label>
         <button onClick={() => changeDate(1)} className="rounded-xl p-2 text-muted-foreground hover:bg-muted hover:text-foreground" data-testid="button-next-day"><ArrowRight size={16} /></button>
       </div>
     </div>
-    {loading ? <LoadingState /> : error ? <ErrorState onRetry={load} /> : <div className="space-y-5">
+    {loading ? <LoadingState /> : error ? <ErrorState onRetry={load} message={error} /> : <div className="space-y-5">
       <div className="grid gap-5 lg:grid-cols-[1.2fr_.8fr]">
         <div className="rounded-[24px] bg-primary p-6 text-primary-foreground shadow-[8px_8px_0_hsl(var(--accent))] sm:p-8">
           <div className="flex items-start justify-between">
@@ -545,12 +556,16 @@ function Build() {
   const save = async () => {
     if (!components.length || totalsPending || unresolvedWarnings.length) return;
     const label = selectedDish ? `${selectedDish.dishName}${activePreset ? ` · ${activePreset}` : ''}` : editEntry?.label ?? 'Duke dining meal';
-    await logMeal(components, label, editEntry?.timestamp ?? new Date().toISOString());
-    if (editEntryId) await deleteLogEntry(editEntryId);
-    try { localStorage.removeItem('blue-plate-draft'); } catch { /* Storage may be disabled. */ }
-    setSaved(true);
-    setComponents([]);
-    setTotals(blankTotals);
+    try {
+      await logMeal(components, label, editEntry?.timestamp ?? new Date().toISOString());
+      if (editEntryId) await deleteLogEntry(editEntryId);
+      try { localStorage.removeItem('blue-plate-draft'); } catch { /* Storage may be disabled. */ }
+      setSaved(true);
+      setComponents([]);
+      setTotals(blankTotals);
+    } catch (cause) {
+      setError(getApiErrorMessage(cause, 'We could not save this meal.'));
+    }
   };
   if (loading) return <LoadingState label="Finding your dining halls" />;
   if (error && !units.length) return <ErrorState message={error} onRetry={() => window.location.reload()} />;
@@ -616,7 +631,7 @@ function Manual() {
     { label: 'Fat', unit: 'g', value: fat, setter: setFat, testId: 'input-manual-fat' },
   ];
   const submit = async (event: FormEvent) => { event.preventDefault(); if (!name.trim()) return; setChecking(true); setMessage(''); try { const result = await lookupFood(name); if (result?.found && result?.item) { setMessage('We found a covered item. You can still use your manual numbers below, or build it from the menu.'); } else setFallback(true); } catch { setFallback(true); } finally { setChecking(false); } };
-  const save = async (event: FormEvent) => { event.preventDefault(); if (!name.trim()) return; await logMeal([{ manualName: name.trim(), name: name.trim(), quantity: 1, calories: totalNumber(calories), proteinG: totalNumber(protein), totalCarbG: totalNumber(carbs), totalFatG: totalNumber(fat), nutrition: { calories: totalNumber(calories), proteinG: totalNumber(protein), totalCarbG: totalNumber(carbs), totalFatG: totalNumber(fat) } } as MealComponent], 'Manual entry', new Date().toISOString()); setMessage('Added to your food journal.'); setFallback(false); };
+  const save = async (event: FormEvent) => { event.preventDefault(); if (!name.trim()) return; try { await logMeal([{ manualName: name.trim(), name: name.trim(), quantity: 1, calories: totalNumber(calories), proteinG: totalNumber(protein), totalCarbG: totalNumber(carbs), totalFatG: totalNumber(fat), nutrition: { calories: totalNumber(calories), proteinG: totalNumber(protein), totalCarbG: totalNumber(carbs), totalFatG: totalNumber(fat) } } as MealComponent], 'Manual entry', new Date().toISOString()); setMessage('Added to your food journal.'); setFallback(false); } catch (cause) { setMessage(getApiErrorMessage(cause, 'We could not save this food.')); } };
   return <div className="page-in max-w-3xl">
     <SectionHeading eyebrow="Off the menu" title="Add food manually" detail="For groceries, restaurants, and everything else that doesn’t have a Duke dining match." />
     <div className="rounded-[26px] border border-border bg-card p-5 sm:p-8">
@@ -636,10 +651,65 @@ function NotFound() {
   return <div className="flex min-h-[60vh] flex-col items-center justify-center text-center"><p className="font-display text-6xl font-bold text-primary">404</p><h1 className="mt-3 font-display text-2xl font-bold">This page took a wrong turn.</h1><Link href="/" className="mt-5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground">Back to today</Link></div>;
 }
 
-function Router() {
-  return <Switch><Route path="/" component={Home} /><Route path="/build" component={Build} /><Route path="/manual" component={Manual} /><Route component={NotFound} /></Switch>;
+function NetIdField({ initialValue = '', buttonLabel, onSave }: { initialValue?: string; buttonLabel: string; onSave: (netId: string) => void }) {
+  const [value, setValue] = useState(initialValue);
+  const [error, setError] = useState('');
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const normalized = normalizeNetId(value);
+    const validationError = validateNetId(normalized);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    try {
+      onSave(saveNetId(normalized));
+    } catch (cause) {
+      setError(getApiErrorMessage(cause, 'Your NetID could not be saved.'));
+    }
+  };
+  return <form onSubmit={submit} className="space-y-4">
+    <label className="block">
+      <span className="mb-2 block text-sm font-bold">Duke NetID</span>
+      <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value} onChange={(event) => { setValue(event.target.value); setError(''); }} placeholder="rw290" className="h-13 w-full rounded-xl border border-border bg-background px-4 text-base font-bold lowercase outline-none focus:border-primary" data-testid="input-netid" />
+    </label>
+    {error && <p className="flex items-start gap-2 rounded-xl bg-destructive/5 p-3 text-sm font-semibold text-destructive" role="alert" data-testid="error-netid"><CircleAlert className="mt-0.5 shrink-0" size={15} />{error}</p>}
+    <button type="submit" className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground" data-testid="button-save-netid">{buttonLabel}<ArrowRight size={15} /></button>
+  </form>;
+}
+
+function NetIdSetup({ onContinue }: { onContinue: (netId: string) => void }) {
+  return <main className="flex min-h-[100dvh] items-center justify-center bg-background px-5 py-10 text-foreground">
+    <section className="page-in w-full max-w-md rounded-[28px] border border-border bg-card p-6 shadow-[8px_8px_0_hsl(var(--accent))] sm:p-8">
+      <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary font-display text-xl font-bold text-primary-foreground">D</div>
+      <p className="text-[11px] font-bold uppercase tracking-[.2em] text-primary">Set up your journal</p>
+      <h1 className="mt-2 font-display text-3xl font-bold tracking-[-.045em]">What’s your Duke NetID?</h1>
+      <p className="mb-6 mt-3 text-sm leading-6 text-muted-foreground">Enter the short handle in your Duke email—for example, <strong className="text-foreground">rw290</strong> from rw290@duke.edu. This only keeps food logs separate; it does not verify identity.</p>
+      <NetIdField buttonLabel="Continue" onSave={onContinue} />
+    </section>
+  </main>;
+}
+
+function Settings({ netId, onNetIdChange }: { netId: string; onNetIdChange: (netId: string) => void }) {
+  const [, navigate] = useLocation();
+  return <div className="page-in max-w-2xl">
+    <SectionHeading eyebrow="Your journal" title="Settings" detail="Update which Duke food log this device opens." />
+    <section className="rounded-[26px] border border-border bg-card p-5 sm:p-8">
+      <div className="mb-6 flex items-start gap-3 rounded-2xl bg-secondary/60 p-4">
+        <UserRound className="mt-0.5 shrink-0 text-primary" size={19} />
+        <div><p className="font-bold">Active NetID: @{netId}</p><p className="mt-1 text-sm leading-6 text-muted-foreground">Changing it switches to a different food log. It does not verify who you are.</p></div>
+      </div>
+      <NetIdField initialValue={netId} buttonLabel="Save NetID" onSave={(nextNetId) => { onNetIdChange(nextNetId); navigate('/'); }} />
+    </section>
+  </div>;
+}
+
+function Router({ netId, onNetIdChange }: { netId: string; onNetIdChange: (netId: string) => void }) {
+  return <Switch><Route path="/">{() => <Home netId={netId} />}</Route><Route path="/build" component={Build} /><Route path="/manual" component={Manual} /><Route path="/settings">{() => <Settings netId={netId} onNetIdChange={onNetIdChange} />}</Route><Route component={NotFound} /></Switch>;
 }
 
 export default function App() {
-  return <AppShell><Router /></AppShell>;
+  const [netId, setNetId] = useState<string | null>(() => getStoredNetId());
+  if (!netId) return <NetIdSetup onContinue={setNetId} />;
+  return <AppShell netId={netId}><Router netId={netId} onNetIdChange={setNetId} /></AppShell>;
 }

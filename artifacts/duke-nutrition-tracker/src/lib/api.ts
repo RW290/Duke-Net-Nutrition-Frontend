@@ -1,6 +1,6 @@
-// The web and API artifacts share the published Replit origin. Keeping this
-// relative also makes local preview requests follow the same /api route.
-const API_BASE = '/api';
+import { getStoredNetId } from './netid';
+
+const API_BASE = 'https://duke-net-nutrition-backend.replit.app';
 
 export type Unit = { id: string | number; name: string };
 export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
@@ -121,12 +121,41 @@ const normalizeItem = (item: any, fallbackMenu?: string, fallbackUnit?: string |
   };
 };
 
+export function getApiErrorMessage(error: unknown, fallback = 'The dining service is unavailable right now.'): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+async function responseErrorMessage(response: Response): Promise<string> {
+  try {
+    const payload = await response.json() as { detail?: unknown; message?: unknown };
+    if (typeof payload.detail === 'string') return payload.detail;
+    if (Array.isArray(payload.detail)) {
+      const messages = payload.detail
+        .map((entry) => entry && typeof entry === 'object' && 'msg' in entry ? String(entry.msg) : '')
+        .filter(Boolean);
+      if (messages.length) return messages.join(' ');
+    }
+    if (typeof payload.message === 'string') return payload.message;
+  } catch {
+    // Some upstream errors are plain text or have an empty response body.
+  }
+  return `The dining service returned ${response.status}.`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (path === '/log' || path.startsWith('/log?') || path.startsWith('/log/')) {
+    const netId = getStoredNetId();
+    if (netId) headers.set('X-Duke-NetID', netId);
+  }
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...init?.headers },
+    headers,
   });
-  if (!response.ok) throw new Error(`The dining service returned ${response.status}.`);
+  if (!response.ok) throw new Error(await responseErrorMessage(response));
   return response.json() as Promise<T>;
 }
 
