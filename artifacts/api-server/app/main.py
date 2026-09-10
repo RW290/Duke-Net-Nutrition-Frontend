@@ -30,9 +30,10 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import os
+import re
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -64,8 +65,29 @@ app.add_middleware(
     allow_origins=_origins,
     allow_credentials=False,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type", "X-Duke-NetID"],
 )
+
+@app.middleware("http")
+async def support_artifact_api_prefix(request, call_next):
+    if request.scope["path"] == "/api":
+        request.scope["path"] = "/"
+    elif request.scope["path"].startswith("/api/"):
+        request.scope["path"] = request.scope["path"][4:]
+    return await call_next(request)
+
+
+_NETID_PATTERN = re.compile(r"^[a-z][a-z0-9]*$")
+_INVALID_NETID_MESSAGE = (
+    "X-Duke-NetID must start with a letter and contain only lowercase letters and numbers."
+)
+
+
+def require_netid(x_duke_netid: Optional[str] = Header(None, alias="X-Duke-NetID")) -> str:
+    netid = (x_duke_netid or "").strip()
+    if not _NETID_PATTERN.fullmatch(netid):
+        raise HTTPException(status_code=422, detail=_INVALID_NETID_MESSAGE)
+    return netid
 
 # Nutrition labels are per-item and effectively static for a menu's lifetime;
 # cache them a bit longer than menus.
@@ -482,7 +504,7 @@ class LogRequest(BaseModel):
 
 
 @app.post("/log")
-def create_log_entry(req: LogRequest):
+def create_log_entry(req: LogRequest, netid: str = Header(..., alias="X-Duke-NetID")):
     """Save a logged meal.
 
     The full per-component breakdown is preserved (each detailOid with its own
@@ -490,27 +512,33 @@ def create_log_entry(req: LogRequest):
     return the stored values verbatim — a past entry never silently changes if
     CBORD's menu data changes later.
     """
+    netid = require_netid(netid)
     components = _resolve_components(req.components)
     total = sum_macros(components)
     timestamp = req.timestamp or dt.datetime.now().isoformat(timespec="seconds")
     log_date = timestamp[:10]
-    return store.add_log_entry(timestamp, log_date, components, total, req.label)
+    return store.add_log_entry(netid, timestamp, log_date, components, total, req.label)
 
 
 @app.get("/log")
-def read_log(date: Optional[str] = Query(None, description="YYYY-MM-DD; omit for all")):
+def read_log(
+    date: Optional[str] = Query(None, description="YYYY-MM-DD; omit for all"),
+    netid: str = Header(..., alias="X-Duke-NetID"),
+):
     """Past entries, exactly as they were logged (never recomputed).
 
     `dayTotal` sums the stored entry totals for convenience.
     """
-    entries = store.get_log_entries(date)
+    netid = require_netid(netid)
+    entries = store.get_log_entries(netid, date)
     day_total = sum_macros([e["totalNutrition"] for e in entries]) if entries else None
     return {"date": date, "entries": entries, "dayTotal": day_total}
 
 
 @app.delete("/log/{entry_id}")
-def delete_log_entry(entry_id: str):
-    if not store.delete_log_entry(entry_id):
+def delete_log_entry(entry_id: str, netid: str = Header(..., alias="X-Duke-NetID")):
+    netid = require_netid(netid)
+    if not store.delete_log_entry(netid, entry_id):
         raise HTTPException(status_code=404, detail=f"no log entry {entry_id}")
     return {"deleted": entry_id}
 

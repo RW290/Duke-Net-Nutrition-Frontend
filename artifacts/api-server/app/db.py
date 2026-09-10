@@ -85,6 +85,7 @@ CREATE INDEX IF NOT EXISTS idx_menu_item_name ON menu_item(name);
 -- total_json:      the summed total, computed and frozen at log time.
 CREATE TABLE IF NOT EXISTS log_entry (
     id              TEXT PRIMARY KEY,
+    owner_id        TEXT,
     timestamp       TEXT NOT NULL,
     log_date        TEXT NOT NULL,
     label           TEXT,
@@ -108,6 +109,13 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(log_entry)")}
+            if "owner_id" not in columns:
+                self._conn.execute("ALTER TABLE log_entry ADD COLUMN owner_id TEXT")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_log_entry_owner_date "
+                "ON log_entry(owner_id, log_date)"
+            )
             self._conn.commit()
 
     def close(self) -> None:
@@ -217,28 +225,28 @@ class Store:
 
     # -- food log ---------------------------------------------------------------
 
-    def add_log_entry(self, timestamp: str, log_date: str, components: list[dict],
+    def add_log_entry(self, owner_id: str, timestamp: str, log_date: str, components: list[dict],
                       total: dict, label: Optional[str] = None) -> dict:
         """Persist one logged meal. `total` is stored verbatim as computed at
         log time and is never recomputed on read."""
         entry_id = str(uuid.uuid4())
         with self._lock:
             self._conn.execute(
-                "INSERT INTO log_entry (id, timestamp, log_date, label, components_json, "
-                "total_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (entry_id, timestamp, log_date, label, json.dumps(components),
+                "INSERT INTO log_entry (id, owner_id, timestamp, log_date, label, components_json, "
+                "total_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (entry_id, owner_id, timestamp, log_date, label, json.dumps(components),
                  json.dumps(total), time.time()),
             )
             self._conn.commit()
         return {"id": entry_id, "timestamp": timestamp, "date": log_date,
                 "label": label, "components": components, "totalNutrition": total}
 
-    def get_log_entries(self, log_date: Optional[str] = None) -> list[dict]:
-        sql = "SELECT * FROM log_entry"
-        params: tuple = ()
+    def get_log_entries(self, owner_id: str, log_date: Optional[str] = None) -> list[dict]:
+        sql = "SELECT * FROM log_entry WHERE owner_id = ?"
+        params: tuple = (owner_id,)
         if log_date:
-            sql += " WHERE log_date = ?"
-            params = (log_date,)
+            sql += " AND log_date = ?"
+            params = (owner_id, log_date)
         sql += " ORDER BY timestamp ASC"
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
@@ -254,8 +262,11 @@ class Store:
             for r in rows
         ]
 
-    def delete_log_entry(self, entry_id: str) -> bool:
+    def delete_log_entry(self, owner_id: str, entry_id: str) -> bool:
         with self._lock:
-            cur = self._conn.execute("DELETE FROM log_entry WHERE id = ?", (entry_id,))
+            cur = self._conn.execute(
+                "DELETE FROM log_entry WHERE id = ? AND owner_id = ?",
+                (entry_id, owner_id),
+            )
             self._conn.commit()
             return cur.rowcount > 0

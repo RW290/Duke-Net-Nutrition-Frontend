@@ -1,6 +1,6 @@
 import { getStoredNetId } from './netid';
 
-const API_BASE = 'https://duke-net-nutrition-backend.replit.app';
+const API_BASE = '/api';
 
 export type Unit = { id: string | number; name: string };
 export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
@@ -127,7 +127,7 @@ export function getApiErrorMessage(error: unknown, fallback = 'The dining servic
 
 async function responseErrorMessage(response: Response): Promise<string> {
   try {
-    const payload = await response.json() as { detail?: unknown; message?: unknown };
+    const payload = await response.json() as { detail?: unknown; error?: unknown; message?: unknown };
     if (typeof payload.detail === 'string') return payload.detail;
     if (Array.isArray(payload.detail)) {
       const messages = payload.detail
@@ -136,6 +136,7 @@ async function responseErrorMessage(response: Response): Promise<string> {
       if (messages.length) return messages.join(' ');
     }
     if (typeof payload.message === 'string') return payload.message;
+    if (typeof payload.error === 'string') return payload.error;
   } catch {
     // Some upstream errors are plain text or have an empty response body.
   }
