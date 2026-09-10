@@ -1,5 +1,5 @@
 kind = "api"
-previewPath = "/api" # TODO - should be excluded from preview in the first place
+previewPath = "/api" # Development-only copy; production uses the separate backend Repl.
 title = "API Server"
 version = "1.0.0"
 id = "3B4_FFSkEVBkAeYMFRJ2e"
@@ -11,22 +11,3 @@ paths = ["/api"]
 
 [services.development]
 run = "pnpm --filter @workspace/api-server run dev"
-
-[services.production]
-
-[services.production.build]
-args = ["pnpm", "--filter", "@workspace/api-server", "run", "build"]
-
-[services.production.build.env]
-NODE_ENV = "production"
-
-[services.production.run]
-args = ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
-
-[services.production.run.env]
-PYTHONPATH = "artifacts/api-server"
-DUKE_NUTRITION_DB = "/data/data.sqlite3"
-NODE_ENV = "production"
-
-[services.production.health.startup]
-path = "/api/health"
