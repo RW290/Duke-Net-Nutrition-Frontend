@@ -1,6 +1,6 @@
 import { getStoredNetId } from './netid';
 
-const API_BASE = '/api';
+const API_BASE = 'https://duke-net-nutrition-backend.replit.app';
 
 export type Unit = { id: string | number; name: string };
 export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
