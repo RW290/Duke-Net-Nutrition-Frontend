@@ -20,7 +20,6 @@ export type Nutrition = {
   dataWarnings?: DataWarning[];
   [key: string]: unknown;
 };
-// Opaque, expiring server token that binds a live CBORD item to its hall/menu context.
 export type ItemToken = string;
 export type FoodItem = {
   detailOid: ItemToken;
@@ -137,9 +136,7 @@ async function responseErrorMessage(response: Response): Promise<string> {
     }
     if (typeof payload.message === 'string') return payload.message;
     if (typeof payload.error === 'string') return payload.error;
-  } catch {
-    // Some upstream errors are plain text or have an empty response body.
-  }
+  } catch {}
   return `The dining service returned ${response.status}.`;
 }
 
@@ -164,9 +161,35 @@ async function requestMenuData<T>(path: string, refresh = false): Promise<T> {
   return request<T>(refresh ? `${path}${path.includes('?') ? '&' : '?'}refresh=true` : path);
 }
 
+const menuCache = new Map<string, { value: any; expiresAt: number }>();
+const menuCacheInFlight = new Map<string, Promise<any>>();
+
+async function cached<T>(key: string, ttlMs: number, refresh: boolean, fetcher: () => Promise<T>): Promise<T> {
+  if (!refresh) {
+    const hit = menuCache.get(key);
+    if (hit && hit.expiresAt > Date.now()) return hit.value;
+    const pending = menuCacheInFlight.get(key);
+    if (pending) return pending;
+  }
+  const promise = fetcher()
+    .then((value) => {
+      menuCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+      return value;
+    })
+    .finally(() => { menuCacheInFlight.delete(key); });
+  menuCacheInFlight.set(key, promise);
+  return promise;
+}
+
+const UNIT_TTL_MS = 10 * 60 * 1000;
+const MENU_TTL_MS = 5 * 60 * 1000;
+const NUTRITION_TTL_MS = 30 * 60 * 1000;
+
 export async function getUnits(): Promise<Unit[]> {
-  const payload: any = await request('/units', { cache: 'no-store' });
-  return asArray(payload).map((unit) => ({ id: unit.id ?? unit.unitId ?? unit.unit_id, name: unit.name ?? unit.unitName ?? String(unit.id) }));
+  return cached('units', UNIT_TTL_MS, false, async () => {
+    const payload: any = await request('/units', { cache: 'no-store' });
+    return asArray(payload).map((unit) => ({ id: unit.id ?? unit.unitId ?? unit.unit_id, name: unit.name ?? unit.unitName ?? String(unit.id) }));
+  });
 }
 
 const dateKey = (value: unknown) => {
@@ -177,32 +200,36 @@ const dateKey = (value: unknown) => {
 };
 
 export async function getMenus(unitId: string | number, refresh = false): Promise<MenuDay[]> {
-  const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
-  const periods = Array.isArray(payload?.periods) ? payload.periods : [];
-  if (periods.length) {
-    const grouped = new Map<string, MenuDay>();
-    periods.forEach((period: any) => {
-      const date = dateKey(period?.date);
-      const group = grouped.get(date) ?? { date, label: String(period?.date ?? 'Current menu'), periods: [] };
-      group.periods.push({
-        ...period,
-        menuOid: String(period?.menuOid ?? period?.menu_oid ?? period?.oid ?? period?.id ?? ''),
-        name: String(period?.name ?? period?.menuName ?? period?.label ?? 'Meal period'),
-        date,
+  return cached(`menus:${unitId}`, MENU_TTL_MS, refresh, async () => {
+    const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
+    const periods = Array.isArray(payload?.periods) ? payload.periods : [];
+    if (periods.length) {
+      const grouped = new Map<string, MenuDay>();
+      periods.forEach((period: any) => {
+        const date = dateKey(period?.date);
+        const group = grouped.get(date) ?? { date, label: String(period?.date ?? 'Current menu'), periods: [] };
+        group.periods.push({
+          ...period,
+          menuOid: String(period?.menuOid ?? period?.menu_oid ?? period?.oid ?? period?.id ?? ''),
+          name: String(period?.name ?? period?.menuName ?? period?.label ?? 'Meal period'),
+          date,
+        });
+        grouped.set(date, group);
       });
-      grouped.set(date, group);
-    });
-    return [...grouped.values()].sort((a, b) => a.date.localeCompare(b.date));
-  }
-  if (payload && Object.prototype.hasOwnProperty.call(payload, 'directItems')) {
-    return [{ date: 'direct', label: 'Current menu', direct: true, periods: [{ menuOid: `direct-${unitId}`, name: 'Current menu', date: 'direct', direct: true }] }];
-  }
-  return [];
+      return [...grouped.values()].sort((a, b) => a.date.localeCompare(b.date));
+    }
+    if (payload && Object.prototype.hasOwnProperty.call(payload, 'directItems')) {
+      return [{ date: 'direct', label: 'Current menu', direct: true, periods: [{ menuOid: `direct-${unitId}`, name: 'Current menu', date: 'direct', direct: true }] }];
+    }
+    return [];
+  });
 }
 
 export async function getDirectItems(unitId: string | number, refresh = false): Promise<FoodItem[]> {
-  const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
-  return flattenItems(payload?.directItems ?? payload, undefined, unitId);
+  return cached(`direct-items:${unitId}`, MENU_TTL_MS, refresh, async () => {
+    const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/menus`, refresh);
+    return flattenItems(payload?.directItems ?? payload, undefined, unitId);
+  });
 }
 
 function flattenItems(payload: any, menuOid?: string, unitId?: string | number): FoodItem[] {
@@ -248,20 +275,28 @@ function normalizeDishMenu(payload: any, menuOid?: string, unitId?: string | num
 }
 
 export async function getMenuItems(menuOid: string, unitId: string | number, refresh = false): Promise<FoodItem[]> {
-  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/items?unitId=${encodeURIComponent(unitId)}`, refresh);
-  return flattenItems(payload, menuOid, unitId);
+  return cached(`menu-items:${menuOid}:${unitId}`, MENU_TTL_MS, refresh, async () => {
+    const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/items?unitId=${encodeURIComponent(unitId)}`, refresh);
+    return flattenItems(payload, menuOid, unitId);
+  });
 }
 export async function getMenuDishes(menuOid: string, unitId: string | number, refresh = false): Promise<DishMenu> {
-  const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/dishes?unitId=${encodeURIComponent(unitId)}`, refresh);
-  return normalizeDishMenu(payload, menuOid, unitId);
+  return cached(`menu-dishes:${menuOid}:${unitId}`, MENU_TTL_MS, refresh, async () => {
+    const payload: any = await requestMenuData(`/menus/${encodeURIComponent(menuOid)}/dishes?unitId=${encodeURIComponent(unitId)}`, refresh);
+    return normalizeDishMenu(payload, menuOid, unitId);
+  });
 }
 export async function getUnitDishes(unitId: string | number, refresh = false): Promise<DishMenu> {
-  const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/dishes`, refresh);
-  return normalizeDishMenu(payload, undefined, unitId);
+  return cached(`unit-dishes:${unitId}`, MENU_TTL_MS, refresh, async () => {
+    const payload: any = await requestMenuData(`/units/${encodeURIComponent(unitId)}/dishes`, refresh);
+    return normalizeDishMenu(payload, undefined, unitId);
+  });
 }
 export async function getNutrition(detailOid: string): Promise<Nutrition> {
-  const payload: any = await request(`/items/${encodeURIComponent(detailOid)}/nutrition`);
-  return normalizeNutrition(payload);
+  return cached(`nutrition:${detailOid}`, NUTRITION_TTL_MS, false, async () => {
+    const payload: any = await request(`/items/${encodeURIComponent(detailOid)}/nutrition`);
+    return normalizeNutrition(payload);
+  });
 }
 export async function scaleItem(detailOid: string, quantity: number, menuOid?: string, unitId?: string | number): Promise<any> {
   return request(`/items/${encodeURIComponent(detailOid)}/scale`, { method: 'POST', body: JSON.stringify({ quantity, menuOid, unitId }) });

@@ -7,14 +7,11 @@ import './index.css';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=5').catch(() => {
-      // The application stays fully usable if service worker registration is unavailable.
-    });
+    navigator.serviceWorker.register('/sw.js?v=5').catch(() => {});
   });
 }
 
 createRoot(document.getElementById('root')!, {
-  // Keeps caught errors off reportError(), which would raise the dev overlay.
   onCaughtError: (error, errorInfo) => {
     console.error(error, errorInfo.componentStack);
   },

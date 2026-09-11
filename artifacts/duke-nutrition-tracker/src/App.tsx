@@ -306,20 +306,30 @@ function Build() {
       if (!entry) setError('That logged meal is no longer available to edit.');
     }).catch(() => setError('We could not load that logged meal.')).finally(() => setEditLoading(false));
   }, [editDate, editEntryId]);
+  const pickDefaultUnit = async (list: Unit[]) => {
+    const draftUnitId = draftSeed?.unitId ?? draftSeed?.menuKey?.split(':')[0];
+    const savedUnit = list.find((unit) => String(unit.id) === String(draftUnitId));
+    if (savedUnit) {
+      setUnitId(String(savedUnit.id));
+      return;
+    }
+    const menuChecks = await Promise.allSettled(list.map(async (unit) => ({ unit, menus: await getMenus(unit.id) })));
+    const availableUnit = menuChecks.find((result): result is PromiseFulfilledResult<{ unit: Unit; menus: any[] }> => result.status === 'fulfilled' && result.value.menus.length > 0)?.value.unit;
+    if (availableUnit ?? list[0]) setUnitId(String((availableUnit ?? list[0]).id));
+  };
   useEffect(() => {
     getUnits().then(async (list) => {
       setUnits(list);
-      const draftUnitId = draftSeed?.unitId ?? draftSeed?.menuKey?.split(':')[0];
-      const savedUnit = list.find((unit) => String(unit.id) === String(draftUnitId));
-      if (savedUnit) {
-        setUnitId(String(savedUnit.id));
-        return;
-      }
-      const menuChecks = await Promise.allSettled(list.map(async (unit) => ({ unit, menus: await getMenus(unit.id) })));
-      const availableUnit = menuChecks.find((result): result is PromiseFulfilledResult<{ unit: Unit; menus: any[] }> => result.status === 'fulfilled' && result.value.menus.length > 0)?.value.unit;
-      if (availableUnit ?? list[0]) setUnitId(String((availableUnit ?? list[0]).id));
+      if (editEntryId) return;
+      await pickDefaultUnit(list);
     }).catch(() => setError('Dining halls are taking a moment to answer.')).finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (!editEntryId || editLoading || unitId || !units.length) return;
+    const seedUnitId = editEntry?.components?.find((component) => component.unitId != null)?.unitId;
+    if (seedUnitId != null) setUnitId(String(seedUnitId));
+    else void pickDefaultUnit(units);
+  }, [editEntryId, editLoading, editEntry, units, unitId]);
   useEffect(() => { if (!unitId) return; plateIsActive.current = false; setError(''); setItems([]); setDishMenu({ dishes: [], standalone: [], allItems: [] }); setSelectedDish(null); setComponents([]); setWarningDecisions({}); setMenus([]); setMenuDate(''); setMenuOid(''); getMenus(unitId).then(selectDefaultMenuDay).catch(() => setError('Menus are not available right now.')); }, [unitId]);
   useEffect(() => {
     if (!menuOid || !unitId) return;
@@ -368,9 +378,7 @@ function Build() {
         if (dish) setSelectedDish(dish);
         if (typeof draft.activePreset === 'string') setActivePreset(draft.activePreset);
       }
-    } catch {
-      // A malformed or unavailable draft should never block live menu browsing.
-    }
+    } catch {}
   }, [dishMenu, menuOid, unitId]);
   useEffect(() => {
     if (!editEntryId || !editEntry || !dishMenu.allItems.length || hydratedEdit.current === editEntryId) return;
@@ -401,9 +409,7 @@ function Build() {
         activePreset,
         components: components.map((item) => ({ name: item.name, quantity: item.quantity })),
       }));
-    } catch {
-      // In private browsing, the meal builder remains usable without draft storage.
-    }
+    } catch {}
   }, [activePreset, components, menuOid, selectedDish, unitId]);
   useEffect(() => {
     const requestId = ++mealComputeRequest.current;
@@ -420,9 +426,7 @@ function Build() {
         if (cancelled || mealComputeRequest.current !== requestId) return;
         setTotals(result.totals);
         setScaledMacros(result.components);
-      }).catch(() => {
-        // The last confirmed server total remains visible if the service is briefly unavailable.
-      }).finally(() => {
+      }).catch(() => {}).finally(() => {
         if (!cancelled && mealComputeRequest.current === requestId) setTotalsPending(false);
       });
     }, 300);
@@ -470,9 +474,7 @@ function Build() {
         setComponents((current) => current.map((component) => component.detailOid === item.detailOid
           ? { ...component, nutrition, ...(nutrition.dataWarning ? { dataWarning: nutrition.dataWarning } : {}) }
           : component));
-      }).catch(() => {
-        // Meal computation still provides live nutrition when item-detail enrichment is unavailable.
-      });
+      }).catch(() => {});
     }
   };
   const toggleDishItem = async (item: FoodItem) => {
