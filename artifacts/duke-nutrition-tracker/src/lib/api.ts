@@ -1,6 +1,6 @@
 import { getStoredNetId } from './netid';
 
-const API_BASE = 'https://duke-net-nutrition-backend.replit.app';
+const API_BASE = (import.meta.env.VITE_API_BASE || 'https://duke-net-nutrition-backend.replit.app').replace(/\/+$/, '');
 
 export type Unit = { id: string | number; name: string };
 export type MenuPeriod = { menuOid: string; name: string; date: string; direct?: boolean; [key: string]: unknown };
@@ -16,6 +16,8 @@ export type Nutrition = {
   totalFatG: number | null;
   totalCarbG: number | null;
   serving?: string;
+  servingSizeText?: string | null;
+  servingSizeGrams?: number | null;
   dataWarning?: DataWarning;
   dataWarnings?: DataWarning[];
   [key: string]: unknown;
@@ -28,6 +30,9 @@ export type FoodItem = {
   station?: string;
   menuOid?: string;
   unitId?: string | number;
+  servingSizeText?: string | null;
+  servingSizeGrams?: number | null;
+  foodType?: string;
   nutrition?: Nutrition;
   dataWarning?: DataWarning;
   [key: string]: unknown;
@@ -41,7 +46,8 @@ export type DishSection = {
 };
 export type Dish = { dishName: string; sections: DishSection[] };
 export type StandaloneCategory = { header: string; items: FoodItem[] };
-export type DishMenu = { dishes: Dish[]; standalone: StandaloneCategory[]; allItems: FoodItem[] };
+export type FoodTypeSection = { foodType: string; itemCount: number; items: FoodItem[] };
+export type DishMenu = { dishes: Dish[]; standalone: StandaloneCategory[]; allItems: FoodItem[]; foodTypeSections?: FoodTypeSection[] };
 export type MealComponent = {
   detailOid?: ItemToken;
   name: string;
@@ -49,6 +55,9 @@ export type MealComponent = {
   manualName?: string;
   menuOid?: string;
   unitId?: string | number;
+  servingSizeText?: string | null;
+  servingSizeGrams?: number | null;
+  totalGrams?: number | null;
   nutrition?: Nutrition;
   calories?: number;
   proteinG?: number;
@@ -84,6 +93,14 @@ const num = (value: unknown, fallback = 0) => {
   return Number.isFinite(result) ? result : fallback;
 };
 const macro = (value: unknown) => value == null ? null : num(value);
+const servingText = (value: unknown): string | null => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text || null;
+};
+const servingGrams = (value: unknown): number | null => {
+  const grams = value == null || value === '' ? NaN : Number(value);
+  return Number.isFinite(grams) && grams > 0 ? grams : null;
+};
 const normalizeWarning = (value: any): DataWarning | undefined => {
   if (!value) return undefined;
   if (typeof value === 'string') return { message: value };
@@ -100,7 +117,9 @@ const normalizeNutrition = (value: any): Nutrition => {
     proteinG: macro(source.proteinG ?? source.protein ?? source.protein_g),
     totalFatG: macro(source.totalFatG ?? source.fatG ?? source.totalFat ?? source.fat),
     totalCarbG: macro(source.totalCarbG ?? source.carbsG ?? source.carbohydrates ?? source.carbs),
-    serving: source.serving ?? source.servingSize ?? source.portion,
+    serving: source.serving ?? source.servingSize ?? source.portion ?? servingText(source.servingSizeText) ?? undefined,
+    servingSizeText: servingText(source.servingSizeText),
+    servingSizeGrams: servingGrams(source.servingSizeGrams),
     ...(dataWarning ? { dataWarning } : {}),
     ...(Array.isArray(rawDataWarnings) ? { dataWarnings: rawDataWarnings.map(normalizeWarning).filter(Boolean) as DataWarning[] } : {}),
   };
@@ -115,6 +134,8 @@ const normalizeItem = (item: any, fallbackMenu?: string, fallbackUnit?: string |
     station: item?.station ?? item?.stationName,
     menuOid: item?.menuOid ?? item?.menu_oid ?? fallbackMenu,
     unitId: item?.unitId ?? item?.unit_id ?? fallbackUnit,
+    servingSizeText: servingText(item?.servingSizeText),
+    servingSizeGrams: servingGrams(item?.servingSizeGrams),
     nutrition: item?.nutrition ? normalizeNutrition({ ...item.nutrition, ...(dataWarning ? { dataWarning } : {}) }) : undefined,
     ...(dataWarning ? { dataWarning } : {}),
   };
@@ -259,7 +280,7 @@ function normalizeDishMenu(payload: any, menuOid?: string, unitId?: string | num
     header: String(section?.header ?? section?.name ?? section?.role ?? 'Choose ingredients'),
     selectionHint: section?.selectionHint === 'pick_one' ? 'pick_one' : 'pick_any',
     categoryId: section?.categoryId ?? section?.category_id,
-    items: asArray(section?.items ?? section).map((item) => normalizeItem(item, menuOid, unitId)).filter((item) => item.detailOid),
+    items: asArray(section?.items ?? section).map((item) => normalizeItem({ ...item, station: item?.station ?? section?.header }, menuOid, unitId)).filter((item) => item.detailOid),
   });
   const dishes: Dish[] = asArray(payload?.dishes).map((dish: any) => ({
     ...dish,
@@ -268,10 +289,14 @@ function normalizeDishMenu(payload: any, menuOid?: string, unitId?: string | num
   })).filter((dish) => dish.sections.length);
   const standalone: StandaloneCategory[] = asArray(payload?.standalone).map((category: any) => ({
     header: String(category?.header ?? category?.name ?? 'Menu items'),
-    items: asArray(category?.items ?? category).map((item) => normalizeItem(item, menuOid, unitId)).filter((item) => item.detailOid),
+    items: asArray(category?.items ?? category).map((item) => normalizeItem({ ...item, station: item?.station ?? category?.header }, menuOid, unitId)).filter((item) => item.detailOid),
   })).filter((category) => category.items.length);
+  const foodTypeSections: FoodTypeSection[] = (Array.isArray(payload?.standaloneByFoodType) ? payload.standaloneByFoodType : []).map((section: any) => {
+    const sectionItems = asArray(section?.items).map((item) => normalizeItem(item, menuOid, unitId)).filter((item) => item.detailOid);
+    return { foodType: String(section?.foodType ?? 'Other'), itemCount: sectionItems.length, items: sectionItems };
+  }).filter((section: FoodTypeSection) => section.items.length);
   const allItems = [...dishes.flatMap((dish) => dish.sections.flatMap((section) => section.items)), ...standalone.flatMap((category) => category.items)];
-  return { dishes, standalone, allItems: [...new Map(allItems.map((item) => [item.detailOid, item])).values()] };
+  return { dishes, standalone, allItems: [...new Map(allItems.map((item) => [item.detailOid, item])).values()], foodTypeSections };
 }
 
 export async function getMenuItems(menuOid: string, unitId: string | number, refresh = false): Promise<FoodItem[]> {
@@ -314,6 +339,8 @@ export async function logMeal(components: MealComponent[], label?: string, times
   const persistedComponents = components.map((component) => ({
     ...component,
     manualName: component.manualName ?? component.name,
+    servingSizeText: servingText(component.nutrition?.servingSizeText) ?? servingText(component.servingSizeText),
+    servingSizeGrams: servingGrams(component.nutrition?.servingSizeGrams) ?? servingGrams(component.servingSizeGrams),
   }));
   return request('/log', { method: 'POST', body: JSON.stringify({ components: persistedComponents, label, timestamp }) });
 }
@@ -331,6 +358,9 @@ export async function getLog(date: string): Promise<DayLog> {
         return {
           ...component,
           name: component.name ?? component.itemName ?? component.manualName ?? component.detailOid ?? 'Unnamed item',
+          servingSizeText: servingText(component.servingSizeText),
+          servingSizeGrams: servingGrams(component.servingSizeGrams),
+          totalGrams: servingGrams(component.totalGrams),
           ...(dataWarning ? { dataWarning } : {}),
           ...(component.nutrition ? { nutrition: normalizeNutrition(component.nutrition) } : {}),
         };

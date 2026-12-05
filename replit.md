@@ -25,6 +25,7 @@ A phone-first PWA for browsing Duke dining menus, calculating macros, and loggin
 
 - `artifacts/duke-nutrition-tracker/src/App.tsx` — routed journal, menu builder, and manual entry screens
 - `artifacts/duke-nutrition-tracker/src/lib/api.ts` — typed defensive client for the live Duke nutrition API
+  - `VITE_API_BASE` overrides the backend URL for local testing (for example `VITE_API_BASE=http://localhost:8799`); unset, it is the production backend
 - `artifacts/duke-nutrition-tracker/src/index.css` — Duke Blue visual system and responsive styling
 
 ## Architecture decisions
